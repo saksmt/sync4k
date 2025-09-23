@@ -1,0 +1,12 @@
+[package]
+name = "sync4k"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+crossterm.workspace = true
+k8s-openapi.workspace = true
+kube.workspace = true
+xxhash-rust.workspace = true
+

@@ -1,0 +1,26 @@
+[workspace]
+members = ["apps/*"]
+resolver = "2"
+
+[workspace.package]
+version = "0.0.1"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+crossterm = "0.28.1"
+k8s-openapi = { version = "0.22.0", features = ["earliest"] }
+kube = { version = "0.93.1", features = ["runtime", "gzip", "socks5", "http-proxy", "oauth", "oidc"] }
+xxhash-rust = { version = "0.8.12", features = ["xxh3"] }
+bpaf = { version = "0.9.20", features = ["derive"] }
+log = "0.4.27"
+serde = { version = "1.0.219", features = ["derive"] }
+serde_yaml = "0.9.34"
+serde_json = "1.0.140"
+itertools = "0.14.0"
+either = "1.15.0"
+futures = "0.3.31"
+tokio = { version = "1.45.1", features = ["fs"] }
+async-trait = "0.1.88"
+tokio-stream = { version = "0.1.17", features = ["fs", "io-util", "tokio-util"] }
+
