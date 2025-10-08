@@ -34,18 +34,47 @@
             else if builtins.pathExists ./rust-toolchain then
               rust.fromRustupToolchainFile ./rust-toolchain
             else
-              rust.stable.latest.default.override {
-                extensions = [
-                  "rust-src"
-                  "rustfmt"
-                  "clippy"
-                ];
-              };
+              rust.selectLatestNightlyWith (
+                toolchain:
+                toolchain.default.override {
+                  extensions = [
+                    "rust-src"
+                    "rustfmt"
+                    "clippy"
+                  ];
+                  targets =
+                    let
+                      linux-only-arch = [ ];
+                      mac-only-arch = [ ];
+                      arch = [
+                        "x86_64"
+                        "aarch64"
+                      ];
+                      linux = [
+                        "unknown-linux-gnu"
+                        "unknown-linux-musl"
+                      ];
+                      mac = [ "apple-darwin" ];
+                      mk-triples =
+                        oses: arches: builtins.concatMap (os: builtins.map (arch: "${arch}-${os}") arches) oses;
+                      flatten = builtins.concatMap (it: it);
+                    in
+                    flatten [
+                      (mk-triples linux (arch ++ linux-only-arch))
+                      (mk-triples mac (arch ++ mac-only-arch))
+                    ];
+                }
+              );
         };
         pkgs = import nixpkgs { inherit system overlays; };
         buildDeps = with pkgs; [
           rustToolchain
           rust-analyzer
+          cargo-machete
+          cargo-shear
+          cargo-udeps
+          cargo-features-manager
+          mold
         ];
         runtimeDeps = [ ];
 
@@ -88,6 +117,7 @@
 
               export RUST_SRC_ROOT_DIR="$(dirname "$(dirname "$(dirname "''${rustCoreSrcLibRs}")")")"
               export RUST_BIN_DIR=".pkgs/rustc/bin"
+              export CC="gcc"
 
               printRustPaths() {
                   local dim="$(echo -en "\033")[2m"
@@ -111,6 +141,13 @@
                   echo "''${dim}│''${clr} rust sources root directory (''${bright}\$RUST_SRC_ROOT_DIR''${clr}): ''${bright}''${rustSrcAbsolutePath}''${clr} ''${dim}│''${clr}"
                   echo "''${dim}│''${clr} cc directory: ''${bright}''${ccDir}''${clr} ''${ccDirVisualSpacing}''${dim}│''${clr}"
                   echo "''${dim}╰''${border}╯''${clr}"
+                  echo ""
+
+                  echo ""
+                  echo "Hint on setting up your IDE:"
+                  echo " - set RUST_* env variables as needed"
+                  echo " - ''${bright}!important for avoiding rebuilds!''${clr} set CC env variable to ''${dim}gcc''${clr}"
+                  echo " - add cc directory's /bin to PATH"
                   echo ""
 
                   # motivation - rsync updates create times (to not do that root priveleges are required)

@@ -5,7 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow.workspace = true
 async-trait.workspace = true
+backtrace = "0.3.76"
 bpaf.workspace = true
 crossterm.workspace = true
 either.workspace = true
@@ -14,9 +16,13 @@ itertools.workspace = true
 k8s-openapi.workspace = true
 kube.workspace = true
 log.workspace = true
+optfield.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
+tempfile.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
 xxhash-rust.workspace = true
