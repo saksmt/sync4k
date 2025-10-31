@@ -1,0 +1,12 @@
+[package]
+name = "client-side-crds_gen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+apply4k.path = "../apps/apply4k"
+kube.workspace = true
+k8s-openapi.workspace = true
+serde_yaml.workspace = true
+build-print = "1.0.1"

@@ -3,15 +3,16 @@ use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::pin::Pin;
 use async_trait::async_trait;
-use tokio::{fs, io};
+use tokio::fs;
 use tokio::io::AsyncRead;
 
 #[async_trait]
-pub trait Source: Send + Sync {
-    async fn open(&self) -> Result<Pin<Box<dyn io::AsyncRead + Send>>, io::Error>;
+pub trait Content: Send + Sync {
+    async fn open(&self) -> Result<Pin<Box<dyn AsyncRead + Send>>, Error>;
+
     fn extension(&self) -> String;
     fn symbolic_name(&self) -> String;
-    async fn attributes(&self) -> Result<SourceMetadata, io::Error>;
+    async fn attributes(&self) -> Result<Metadata, Error>;
 
     fn fs_path(&self) -> Option<PathBuf> {
         None
@@ -19,10 +20,10 @@ pub trait Source: Send + Sync {
 }
 
 #[derive(Debug, Clone)]
-pub struct SourceMetadata {
+pub struct Metadata {
     pub permissions: u32
 }
-impl SourceMetadata {
+impl Metadata {
     pub fn with_permissions_mask(self, mask: u32) -> Self {
         Self {
             permissions: self.permissions & mask,
@@ -34,23 +35,23 @@ impl SourceMetadata {
         self
     }
 }
-impl From<std::fs::Metadata> for SourceMetadata {
+impl From<std::fs::Metadata> for Metadata {
     fn from(value: std::fs::Metadata) -> Self {
-        SourceMetadata {
+        Metadata {
             permissions: value.mode(),
         }
     }
 }
 
 #[derive(Debug, Clone)]
-pub struct ByteSource {
+pub struct FromBytes {
     name: String,
     extension: String,
-    attributes: SourceMetadata,
+    attributes: Metadata,
     bytes: Vec<u8>,
 }
-impl ByteSource {
-    pub fn new(name: String, extension: String, attributes: SourceMetadata, bytes: Vec<u8>) -> Self {
+impl FromBytes {
+    pub fn new(name: String, extension: String, attributes: Metadata, bytes: Vec<u8>) -> Self {
         Self {
             name,
             extension,
@@ -60,7 +61,7 @@ impl ByteSource {
     }
 }
 #[async_trait]
-impl Source for ByteSource {
+impl Content for FromBytes {
     async fn open(&self) -> Result<Pin<Box<dyn AsyncRead + Send>>, Error> {
         Ok(Box::pin(std::io::Cursor::new(self.bytes.clone())))
     }
@@ -73,16 +74,26 @@ impl Source for ByteSource {
         self.name.clone()
     }
 
-    async fn attributes(&self) -> Result<SourceMetadata, Error> {
+    async fn attributes(&self) -> Result<Metadata, Error> {
         Ok(self.attributes.clone())
     }
 }
 
 #[derive(Clone)]
-pub struct FileSource(PathBuf);
+pub struct FromFile(PathBuf);
+impl FromFile {
+    pub fn from(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    pub fn new(path: PathBuf) -> Box<impl Content> {
+        Box::new(Self::from(path))
+    }
+}
+
 #[async_trait]
-impl Source for FileSource {
-    async fn open(&self) -> Result<Pin<Box<dyn io::AsyncRead + Send>>, Error> {
+impl Content for FromFile {
+    async fn open(&self) -> Result<Pin<Box<dyn AsyncRead + Send>>, Error> {
         let reader = fs::File::open(self.clone().0).await?;
         Ok(Box::pin(reader))
     }
@@ -101,20 +112,11 @@ impl Source for FileSource {
         }
     }
 
-    async fn attributes(&self) -> Result<SourceMetadata, Error> {
-        fs::metadata(self.0.clone()).await.map(SourceMetadata::from)
+    async fn attributes(&self) -> Result<Metadata, Error> {
+        fs::metadata(self.0.clone()).await.map(Metadata::from)
     }
 
     fn fs_path(&self) -> Option<PathBuf> {
         Some(self.0.clone())
-    }
-}
-impl FileSource {
-    pub fn from(path: PathBuf) -> Self {
-        Self(path)
-    }
-
-    pub fn new(path: PathBuf) -> Box<impl Source> {
-        Box::new(Self::from(path))
     }
 }

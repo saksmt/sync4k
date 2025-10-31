@@ -1,0 +1,136 @@
+use crate::package::{meta, Content};
+use crate::package::{ContentBasedHandler, Error, Package, PackageMeta, package_default_open};
+
+use crate::package::content;
+
+use async_trait::async_trait;
+use either::Either;
+use std::path::PathBuf;
+
+#[derive(Clone, Debug)]
+pub struct FSPackage {
+    dir: PathBuf,
+    package_meta: PackageMeta,
+}
+impl FSPackage {
+    pub fn from(path: PathBuf) -> Result<Box<dyn Package>, Error> {
+        if path.is_dir() {
+            Ok(Box::new(Self::from_dir(path)))
+        } else {
+            let pkg = SingleFilePackage::from_file(path)?;
+            Ok(Box::new(pkg))
+        }
+    }
+
+    pub fn from_dir(dir: PathBuf) -> Self {
+        Self {
+            dir: dir.clone(),
+            package_meta: PackageMeta {
+                name: dir.file_name().unwrap().to_str().unwrap().to_string(),
+                options: meta::PackageOptions::default(),
+            },
+        }
+    }
+
+    pub fn new(dir: PathBuf, package_meta: PackageMeta) -> Box<dyn Package> {
+        Box::new(Self { dir, package_meta })
+    }
+}
+#[async_trait]
+impl Package for FSPackage {
+    async fn package_meta(&self) -> PackageMeta {
+        self.package_meta.clone()
+    }
+
+    async fn list(&self) -> Result<Vec<String>, Error> {
+        use tokio_stream::StreamExt;
+        use itertools::Itertools;
+        
+        let dir_stream = tokio_stream::wrappers::ReadDirStream::new(
+            tokio::fs::read_dir(self.dir.clone()).await?,
+        );
+
+        let (results, errors): (Vec<String>, Vec<std::io::Error>) = dir_stream
+            .map(|it| it.map(|t| t.file_name().to_string_lossy().to_string()))
+            .collect::<Vec<_>>()
+            .await
+            .into_iter()
+            .partition_result();
+
+        if !errors.is_empty() {
+            Err(Error::MultiError(
+                errors.into_iter().map(Error::from).collect(),
+            ))
+        } else {
+            Ok(results)
+        }
+    }
+
+    async fn get_content(&self, path: &str) -> Box<dyn Content> {
+        content::FromFile::new(self.dir.join(path))
+    }
+
+    async fn open(
+        &self,
+        registry: &dyn ContentBasedHandler,
+        path_str: &str,
+    ) -> Either<Box<dyn Content>, Box<dyn Package>> {
+        let path = self.dir.join(path_str);
+        if path.exists() && path.is_dir() {
+            Either::Right(Self::new(
+                path,
+                PackageMeta {
+                    name: format!("{}/{}", self.package_meta.name, path_str),
+                    options: self.package_meta.options.clone(),
+                },
+            ))
+        } else {
+            package_default_open(self, registry, path_str).await
+        }
+    }
+}
+
+struct SingleFilePackage {
+    parent: FSPackage,
+    path: String,
+}
+impl SingleFilePackage {
+    pub fn from_file(path: PathBuf) -> Result<Self, Error> {
+        let parent_pkg = path.parent().map(|it| it.to_path_buf());
+        let parent_pkg = parent_pkg.unwrap_or(PathBuf::from("/"));
+        let parent_pkg = FSPackage::from_dir(parent_pkg);
+        let path_name = path
+            .file_name()
+            .ok_or(Error::InvalidPackage)?
+            .to_string_lossy();
+        Ok(Self {
+            parent: parent_pkg,
+            path: path_name.to_string(),
+        })
+    }
+}
+#[async_trait]
+impl Package for SingleFilePackage {
+    async fn package_meta(&self) -> PackageMeta {
+        PackageMeta {
+            name: self.path.clone(),
+            options: meta::PackageOptions::default(),
+        }
+    }
+
+    async fn list(&self) -> Result<Vec<String>, Error> {
+        Ok(vec![self.path.clone()])
+    }
+
+    async fn get_content(&self, path: &str) -> Box<dyn Content> {
+        content::FromFile::new(self.parent.dir.join(path))
+    }
+
+    async fn open(
+        &self,
+        registry: &dyn ContentBasedHandler,
+        path: &str,
+    ) -> Either<Box<dyn Content>, Box<dyn Package>> {
+        self.parent.open(registry, path).await
+    }
+}

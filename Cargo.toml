@@ -36,7 +36,7 @@ debug = "line-tables-only"
 strip = "none"
 
 [workspace]
-members = ["apps/*"]
+members = ["apps/*", "client-side-crds"]
 resolver = "2"
 
 [workspace.package]
@@ -46,8 +46,8 @@ license = "MIT"
 
 [workspace.dependencies]
 crossterm = "0.28.1"
-k8s-openapi = { version = "0.22.0", features = ["earliest"] }
-kube = { version = "0.93.1", features = ["runtime", "gzip", "socks5", "http-proxy", "oauth", "oidc"] }
+k8s-openapi = { version = "0.26.0", features = ["earliest", "schemars"] }
+kube = { version = "2.0.1", features = ["runtime", "gzip", "socks5", "http-proxy", "oauth", "oidc", "derive"] }
 xxhash-rust = { version = "0.8.12", features = ["xxh3"] }
 bpaf = { version = "0.9.20", features = ["derive"] }
 log = "0.4.27"
@@ -65,3 +65,5 @@ tokio-stream = { version = "0.1.17", features = ["fs", "io-util", "tokio-util"] 
 optfield = "0.4.0"
 thiserror = "2.0.17"
 anyhow = { version = "1.0.100", features = ["std", "backtrace"] }
+tracing-subscriber = "0.3.20"
+schemars = "1.0.4"

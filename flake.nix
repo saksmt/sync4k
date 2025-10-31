@@ -74,6 +74,7 @@
           cargo-shear
           cargo-udeps
           cargo-features-manager
+          cargo-edit
           mold
         ];
         runtimeDeps = [ ];
@@ -111,7 +112,11 @@
                       .pkgs/rustc
               cp -f flake.lock .pkgs/ &>/dev/null
 
+              rm -f .pkgs/cc &>/dev/null
               ln -s "${stdenv.cc}" "$(readlink -f .pkgs)/cc"
+
+              rm -f .pkgs/mold &>/dev/null
+              ln -s "${pkgs.mold}" "$(readlink -f .pkgs)/mold"
 
               rustCoreSrcLibRs="$(find .pkgs/rustc -type f -path '*/core/src/lib.rs')"
 

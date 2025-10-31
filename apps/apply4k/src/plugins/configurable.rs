@@ -1,13 +1,11 @@
 use thiserror::Error;
 
-#[derive(Error, Debug, Clone, Copy, Eq, PartialEq)]
+#[derive(Error, Debug)]
 pub enum Error {
+    #[error("Configuration error")]
     ConfigurationError(),
-}
-impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Configuration error")
-    }
+    #[error("Deserialization error: {0}")]
+    DeserializationError(#[from] serde_json::Error),
 }
 
 pub trait Configurable {

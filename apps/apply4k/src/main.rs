@@ -1,43 +1,36 @@
 #![feature(error_generic_member_access)]
 #![feature(backtrace_frames)]
+#![feature(never_type)]
+#![feature(duration_constructors)]
+#![feature(duration_constructors_lite)]
+extern crate core;
 
-mod configurable;
-mod file_plugin;
+mod api_definitions;
 mod k8s_parse;
-mod kube_package;
-mod manifest_plugin;
-pub mod source;
-mod tar_package;
-mod zip_package;
+mod package;
+mod plugins;
+mod k8s;
 
+use plugins::{Configurable, ImmutableConfigurable};
+use crate::plugins::file::FilePlugin;
+use anyhow::{anyhow, Context, Result};
+use either::Either;
+use futures::{StreamExt, TryFutureExt, TryStreamExt};
+use itertools::Itertools;
 use std::any::Any;
 use std::error::Error;
 use std::fmt;
-use crate::configurable::{Configurable, ImmutableConfigurable};
-use crate::file_plugin::FilePlugin;
-use crate::kube_package::{ContentBasedHandler, FSPackage, Package, PackageMeta};
-use crate::manifest_plugin::ManifestPlugin;
-use async_trait::async_trait;
-use either::Either;
-use futures::{StreamExt, TryFutureExt};
-use itertools::Itertools;
 use std::marker::PhantomData;
 use std::ops::Deref;
 use std::path::PathBuf;
-use tokio;
-use tokio::task::JoinSet;
-use anyhow::Result;
 use thiserror::Error;
-
-trait Context: Sized + Send + Sync {
+use tokio;
+trait KubeContext: Sized + Send + Sync {
     type Handler: ContentBasedHandler;
     type FilePlugin: FilePlugin;
     type ManifestPlugin: ManifestPlugin;
 
-    fn for_package(
-        &self,
-        package: &PackageMeta,
-    ) -> impl Future<Output = Result<Self>> + Send;
+    fn for_package(&self, package: &PackageMeta) -> impl Future<Output = Result<Self>> + Send;
 
     fn handler(&self) -> &Self::Handler;
     fn file_plugin(&self) -> &Self::FilePlugin;
@@ -57,7 +50,7 @@ impl<
     Handler: ContentBasedHandler + ImmutableConfigurable + Send + Sync,
     FPlugin: FilePlugin + ImmutableConfigurable + Send + Sync,
     MPlugin: ManifestPlugin + ImmutableConfigurable + Send + Sync,
-> Context for _Context<Handler, FPlugin, MPlugin>
+> KubeContext for _Context<Handler, FPlugin, MPlugin>
 {
     type Handler = Handler;
     type FilePlugin = FPlugin;
@@ -93,9 +86,13 @@ impl<
     }
 }
 
-use std::fmt::Display;
+use crate::api_definitions::ApiDefinitions;
+use crate::k8s_parse::KubeObject;
+use crate::package::{ContentBasedHandler, FSPackage, Package, PackageMeta};
+use crate::plugins::manifest::ManifestPlugin;
 use anyhow::__private::kind::AdhocKind;
-use backtrace::Backtrace;
+use kube::{Resource, ResourceExt};
+use std::fmt::Display;
 
 #[derive(Error, Debug)]
 struct MultiError(Vec<anyhow::Error>);
@@ -109,14 +106,22 @@ impl Display for MultiError {
     }
 }
 
-struct Service<C: Context> {
+struct Service<'a, C: KubeContext> {
     task_limit: tokio::sync::Semaphore,
+    client: kube::Client,
+    api_definitions: &'a ApiDefinitions,
     phantom: PhantomData<C>,
 }
-impl<C: Context> Service<C> {
-    fn new(parallelism: usize) -> Self {
+impl<'a, C: KubeContext> Service<'a, C>
+where
+    <<C as KubeContext>::ManifestPlugin as ManifestPlugin>::Error: 'static,
+    <<C as KubeContext>::FilePlugin as FilePlugin>::Error: 'static,
+{
+    fn new(parallelism: usize, client: kube::Client, api_definitions: &'a ApiDefinitions) -> Self {
         Self {
             task_limit: tokio::sync::Semaphore::new(parallelism),
+            client,
+            api_definitions,
             phantom: PhantomData,
         }
     }
@@ -172,6 +177,7 @@ impl<C: Context> Service<C> {
         meta: &PackageMeta,
         file: &str,
     ) -> Result<()> {
+        let file_name = file;
         let file = package.open(context.handler(), file).await;
         if let Either::Right(pkg) = file {
             return Box::pin(self.apply(context, pkg.deref())).await;
@@ -185,25 +191,96 @@ impl<C: Context> Service<C> {
             };
         }
         let _permit = self.task_limit.acquire().await.unwrap();
-        let manifests = context.file_plugin().apply(file.deref()).map_err(|e| anyhow::Error::from(e)).await?;
-        let manifests = futures::stream::iter(manifests)
-            .then(|manifest| context.manifest_plugin().apply(manifest))
-            .flat_map(|it| futures::stream::iter(it))
-            .collect::<Vec<_>>()
-            .await;
+        let manifests = context
+            .file_plugin()
+            .apply(file.deref())
+            .map_err(|e| anyhow::Error::from(e))
+            .await?;
+        let manifests = futures::future::join_all(manifests.into_iter().map(|manifest| {
+            context
+                .manifest_plugin()
+                .apply(manifest)
+                .map_err(|e| anyhow::Error::from(e))
+        }))
+        .await;
+        let (manifests, errors) =
+            manifests.into_iter().partition_result() as (Vec<Vec<KubeObject>>, Vec<anyhow::Error>);
+        if !errors.is_empty() {
+            // todo
+            let package_name = &meta.name;
+            let err = MultiError(errors);
+            return Err(anyhow::anyhow!(
+                "failed to process manifests of {package_name}/{file_name}: {err}"
+            ));
+        }
+        let manifests = manifests.into_iter().flatten().collect_vec();
         for manifest in manifests {
+            println!("APPLYING from {}", manifest.source_document_name);
             println!(
-                "APPLYING {}@{}",
-                manifest
+                "GVK: {}.{}/{}",
+                &manifest.gvk.group, &manifest.gvk.version, &manifest.gvk.kind
+            );
+            println!(
+                "NAME: {}",
+                &manifest
                     .raw_object
                     .metadata
                     .name
-                    .unwrap_or(String::from("UNKNOWN")),
-                manifest.source_document_name
+                    .as_ref()
+                    .unwrap_or(&String::from("UNKNOWN"))
             );
-            manifest.raw_object.metadata.annotations.iter().flatten().for_each(|(k, v)| {
-                println!("  {}: {}", k, v);
-            })
+            println!(
+                "NAMESPACE: {}",
+                &manifest
+                    .raw_object
+                    .metadata
+                    .namespace
+                    .as_ref()
+                    .unwrap_or(&String::from("UNKNOWN"))
+            );
+            manifest
+                .raw_object
+                .metadata
+                .annotations
+                .iter()
+                .flatten()
+                .for_each(|(k, v)| {
+                    println!("  {}: {}", k, v);
+                });
+
+            let (api, scope) = self
+                .api_definitions
+                .resolve_gvk(&manifest.gvk)
+                .await
+                .ok_or(anyhow!("failed to resolve gvk"))?;
+            println!("{api:?}");
+            let api: kube::Api<kube::api::DynamicObject> =
+                match (&scope, &manifest.raw_object.metadata.namespace) {
+                    (kube::discovery::Scope::Cluster, _) => {
+                        kube::api::Api::all_with(self.client.clone(), &api)
+                    }
+                    (_, Some(ns)) => {
+                        kube::api::Api::namespaced_with(self.client.clone(), &ns, &api)
+                    }
+                    (_, None) => kube::api::Api::default_namespaced_with(self.client.clone(), &api),
+                };
+            let manifest_json = serde_json::to_value(&manifest.raw_object)?;
+            let pkg_name = &meta.name;
+            api.patch(
+                &manifest
+                    .raw_object
+                    .metadata
+                    .name
+                    .as_ref()
+                    .ok_or(anyhow!("missing name"))?,
+                &PATCH_PARAMS,
+                &kube::api::Patch::Apply(&manifest_json),
+            )
+            .await
+            .context(format!(
+                "failed to apply manifest of {pkg_name}/{file_name} (scope: {scope:?}): \n\n"
+            ))?;
+            self.api_definitions.add_from_dynobject(&manifest).await?;
         }
         Ok(())
     }
@@ -211,25 +288,69 @@ impl<C: Context> Service<C> {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    tracing_subscriber::fmt::init();
+
+    use kube::CustomResourceExt;
+
+    let crd = plugins::manifest::wait::crd::Wait::crd();
+    let ser = serde_yaml::to_string(&crd)?;
+    println!("{}", ser);
+
+    use plugins::manifest::wait::crd::Timeout;
+
+    println!("{}", Timeout::try_from("P1W25DT12H31.5S")?);
+    println!("{}", Timeout::try_from("P1W25DT12H31.5S")?.to_iso8601());
+
+    println!();
+
+    // 1 hour 7 minutes 2 seconds 3 microseconds 5 nanoseconds
+    println!("{}", Timeout::try_from("1h 2s3micro 7 minutes 5nanoseconds 60minutes")?);
+    println!("{}", Timeout::try_from("1h 2s3micro 7 minutes 5nanoseconds")?.to_iso8601());
+
+    Ok(())
+}
+
+async fn run() -> Result<()> {
     let path = std::env::args().nth(1).unwrap();
     let content_handlers = (
-        tar_package::TarContent {},
-        (zip_package::ZipContent {}, zip_package::ZipContent {}),
+        plugins::package::TarHandler {},
+        (plugins::package::ZipHandler {}, plugins::package::ZipHandler {}),
     );
     let file_plugins = (
-        (file_plugin::ExecutableFilePlugin::default()),
-        (file_plugin::ManifestFilePlugin::default()),
+        (plugins::file::ExecutableFilePlugin::default()),
+        (plugins::file::ManifestFilePlugin::default()),
     );
-    let manifest_plugins = manifest_plugin::HashPlugin::default();
+
+    let kube_config_options = kube::config::KubeConfigOptions::default();
+    let kube_config = kube::Config::from_kubeconfig(&kube_config_options).await?;
+    let kube_client = kube::Client::try_from(kube_config)?;
+    let discovery = kube::Discovery::new(kube_client.clone());
+    let mut api_definitions = ApiDefinitions::new();
+    api_definitions.init_from_k8s(kube_client.clone()).await?;
+
+    kube_client.apiserver_version().await?;
+
+    let manifest_plugins = (
+        plugins::manifest::HashingPlugin::default(),
+        plugins::manifest::SkipAlreadyAppliedPlugin::new_default(
+            kube_client.clone(),
+            &api_definitions,
+        ),
+    );
     let context = _Context {
         content_handler: content_handlers,
         file_plugin: file_plugins,
         manifest_plugin: manifest_plugins,
     };
-    let root_pkg = FSPackage::from(PathBuf::from(path.clone()));
-    let service = Service::new(5);
-    service.apply(&context, &root_pkg).await?;
+
+    let service = Service::new(5, kube_client, &api_definitions);
+    let pkg = FSPackage::from(PathBuf::from(path.clone()))?;
+    service.apply(&context, pkg.deref()).await?;
+
     Ok(())
 }
 
 // todo: snaffu + error_stack
+
+static PATCH_PARAMS: std::sync::LazyLock<kube::api::PatchParams> =
+    std::sync::LazyLock::new(|| kube::api::PatchParams::apply("sync4k"));

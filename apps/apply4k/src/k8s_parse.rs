@@ -1,9 +1,10 @@
-use crate::source::Source;
+
 use itertools::Itertools;
 use kube::api::{DynamicObject, GroupVersionKind};
 use serde::de::Deserialize;
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
+use crate::package::Content;
 
 #[derive(Debug, Clone)]
 pub struct KubeObject {
@@ -135,7 +136,7 @@ pub trait KubeObjectParser {
     async fn parse(&self) -> Result<Vec<KubeObject>, ParseError>;
 }
 
-impl<S: Source + ?Sized> KubeObjectParser for S {
+impl<S: Content + ?Sized> KubeObjectParser for S {
     async fn parse(&self) -> Result<Vec<KubeObject>, ParseError> {
         let ext = self.extension();
         let name = self.symbolic_name();
