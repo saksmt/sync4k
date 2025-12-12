@@ -95,7 +95,7 @@
           with pkgs;
           mkShell {
 
-            buildInputs = buildDeps ++ runtimeDeps;
+            buildInputs = buildDeps ++ runtimeDeps ++ [ valgrind ];
 
             shellHook = ''
               mkdir -p .pkgs &>/dev/null
