@@ -10,14 +10,20 @@ mod k8s_parse;
 mod package;
 mod plugins;
 mod k8s;
+mod history;
+mod util;
+mod package_path;
 
 use plugins::{Configurable, ImmutableConfigurable};
 use crate::plugins::file::FilePlugin;
+use crate::history::{AppliedManifest, History};
+use crate::package_path::{ResolvedPath, ResolvedPathElement, PathBuilder};
 use anyhow::{anyhow, Context, Result};
 use either::Either;
 use futures::{StreamExt, TryFutureExt, TryStreamExt};
 use itertools::Itertools;
 use std::any::Any;
+use std::collections::{LinkedList, VecDeque};
 use std::error::Error;
 use std::fmt;
 use std::marker::PhantomData;
@@ -110,6 +116,7 @@ struct Service<'a, C: KubeContext> {
     task_limit: tokio::sync::Semaphore,
     client: kube::Client,
     api_definitions: &'a ApiDefinitions,
+    history: History,
     phantom: PhantomData<C>,
 }
 impl<'a, C: KubeContext> Service<'a, C>
@@ -117,16 +124,22 @@ where
     <<C as KubeContext>::ManifestPlugin as ManifestPlugin>::Error: 'static,
     <<C as KubeContext>::FilePlugin as FilePlugin>::Error: 'static,
 {
-    fn new(parallelism: usize, client: kube::Client, api_definitions: &'a ApiDefinitions) -> Self {
+    fn new(
+        parallelism: usize,
+        client: kube::Client,
+        api_definitions: &'a ApiDefinitions,
+        history: History,
+    ) -> Self {
         Self {
             task_limit: tokio::sync::Semaphore::new(parallelism),
             client,
             api_definitions,
+            history,
             phantom: PhantomData,
         }
     }
 
-    async fn apply(&self, context: &C, package: &dyn Package) -> Result<()> {
+    async fn apply(&self, context: &C, package: &dyn Package, path: PathBuilder) -> Result<()> {
         let meta = package.package_meta().await;
         let ctx = context.for_package(&meta).await?;
         let parallel_by = &meta.options.parallel_by;
@@ -146,13 +159,13 @@ where
 
         for group in sorted {
             if group.len() == 1 {
-                self.apply_file(&ctx, package.deref(), &meta, &group[0])
+                self.apply_file(&ctx, package.deref(), &meta, &group[0], path.clone())
                     .await?;
             } else {
                 let results = futures::future::join_all(
                     group
                         .iter()
-                        .map(|file| self.apply_file(&ctx, package.deref(), &meta, file)),
+                        .map(|file| self.apply_file(&ctx, package.deref(), &meta, file, path.clone())),
                 )
                 .await;
 
@@ -176,11 +189,13 @@ where
         package: &dyn Package,
         meta: &PackageMeta,
         file: &str,
+        path: PathBuilder,
     ) -> Result<()> {
         let file_name = file;
+        let child_path = path.add_child(file_name);
         let file = package.open(context.handler(), file).await;
         if let Either::Right(pkg) = file {
-            return Box::pin(self.apply(context, pkg.deref())).await;
+            return Box::pin(self.apply(context, pkg.deref(), child_path)).await;
         }
         let file = file.left().unwrap();
         if !context.file_plugin().can_apply(file.deref()).await {
@@ -214,6 +229,7 @@ where
             ));
         }
         let manifests = manifests.into_iter().flatten().collect_vec();
+        let mut applied_manifests = Vec::new();
         for manifest in manifests {
             println!("APPLYING from {}", manifest.source_document_name);
             println!(
@@ -281,7 +297,30 @@ where
                 "failed to apply manifest of {pkg_name}/{file_name} (scope: {scope:?}): \n\n"
             ))?;
             self.api_definitions.add_from_dynobject(&manifest).await?;
+            applied_manifests.push(AppliedManifest {
+                gvk: manifest.gvk.clone(),
+                name: manifest
+                    .raw_object
+                    .metadata
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| String::from("UNKNOWN")),
+                namespace: manifest.raw_object.metadata.namespace.clone(),
+                labels: manifest
+                    .raw_object
+                    .metadata
+                    .labels
+                    .clone()
+                    .unwrap_or_default(),
+                annotations: manifest
+                    .raw_object
+                    .metadata
+                    .annotations
+                    .clone()
+                    .unwrap_or_default(),
+            });
         }
+        self.history.add(path.build(), applied_manifests);
         Ok(())
     }
 }
@@ -296,7 +335,7 @@ async fn main() -> Result<()> {
     let ser = serde_yaml::to_string(&crd)?;
     println!("{}", ser);
 
-    use plugins::manifest::wait::crd::Timeout;
+    use apply4k::util::timeout::Timeout;
 
     println!("{}", Timeout::try_from("P1W25DT12H31.5S")?);
     println!("{}", Timeout::try_from("P1W25DT12H31.5S")?.to_iso8601());
@@ -343,9 +382,9 @@ async fn run() -> Result<()> {
         manifest_plugin: manifest_plugins,
     };
 
-    let service = Service::new(5, kube_client, &api_definitions);
+    let service = Service::new(5, kube_client, &api_definitions, History::new());
     let pkg = FSPackage::from(PathBuf::from(path.clone()))?;
-    service.apply(&context, pkg.deref()).await?;
+    service.apply(&context, pkg.deref(), PathBuilder::new()).await?;
 
     Ok(())
 }

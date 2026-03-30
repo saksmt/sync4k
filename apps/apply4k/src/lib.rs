@@ -9,3 +9,10 @@ pub mod package;
 pub mod plugins;
 pub mod api_definitions;
 pub mod k8s_parse;
+pub mod package_path;
+pub mod util;
+pub mod history;
+
+#[cfg(test)]
+mod tests;
+

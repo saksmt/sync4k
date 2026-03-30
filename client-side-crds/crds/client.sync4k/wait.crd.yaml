@@ -27,7 +27,10 @@ spec:
                     from:
                       anyOf:
                       - anyOf:
-                        - type: string
+                        - description: |-
+                            Reference to a file or package relative to the current file being applied
+                            Absolute paths are not allowed
+                          type: string
                         - required:
                           - pkg
                       - enum:
@@ -127,6 +130,9 @@ spec:
                               type: boolean
                           type: object
                         pkg:
+                          description: |-
+                            Reference to a file or package relative to the current file being applied
+                            Absolute paths are not allowed
                           type: string
                       type: object
                     to:
