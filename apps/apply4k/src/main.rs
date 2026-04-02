@@ -13,7 +13,9 @@ mod k8s;
 mod history;
 mod util;
 mod package_path;
+mod apply_context;
 
+use crate::apply_context::{ApplyContext, BaseApplyContext};
 use plugins::{Configurable, ImmutableConfigurable};
 use crate::plugins::file::FilePlugin;
 use crate::history::{AppliedManifest, History};
@@ -31,66 +33,6 @@ use std::ops::Deref;
 use std::path::PathBuf;
 use thiserror::Error;
 use tokio;
-trait KubeContext: Sized + Send + Sync {
-    type Handler: ContentBasedHandler;
-    type FilePlugin: FilePlugin;
-    type ManifestPlugin: ManifestPlugin;
-
-    fn for_package(&self, package: &PackageMeta) -> impl Future<Output = Result<Self>> + Send;
-
-    fn handler(&self) -> &Self::Handler;
-    fn file_plugin(&self) -> &Self::FilePlugin;
-    fn manifest_plugin(&self) -> &Self::ManifestPlugin;
-}
-
-struct _Context<
-    Handler: ContentBasedHandler + ImmutableConfigurable,
-    FPlugin: FilePlugin + ImmutableConfigurable,
-    MPlugin: ManifestPlugin + ImmutableConfigurable,
-> {
-    content_handler: Handler,
-    file_plugin: FPlugin,
-    manifest_plugin: MPlugin,
-}
-impl<
-    Handler: ContentBasedHandler + ImmutableConfigurable + Send + Sync,
-    FPlugin: FilePlugin + ImmutableConfigurable + Send + Sync,
-    MPlugin: ManifestPlugin + ImmutableConfigurable + Send + Sync,
-> KubeContext for _Context<Handler, FPlugin, MPlugin>
-{
-    type Handler = Handler;
-    type FilePlugin = FPlugin;
-    type ManifestPlugin = MPlugin;
-
-    async fn for_package(
-        &self,
-        package: &PackageMeta,
-    ) -> Result<_Context<Handler, FPlugin, MPlugin>> {
-        let config = &package.options.extra_configuration;
-
-        let content_handler = self.content_handler.with_configuration(&config)?;
-        let file_plugin = self.file_plugin.with_configuration(&config)?;
-        let manifest_plugin = self.manifest_plugin.with_configuration(&config)?;
-
-        Ok(_Context {
-            content_handler,
-            file_plugin,
-            manifest_plugin,
-        })
-    }
-
-    fn handler(&self) -> &Self::Handler {
-        &self.content_handler
-    }
-
-    fn file_plugin(&self) -> &Self::FilePlugin {
-        &self.file_plugin
-    }
-
-    fn manifest_plugin(&self) -> &Self::ManifestPlugin {
-        &self.manifest_plugin
-    }
-}
 
 use crate::api_definitions::ApiDefinitions;
 use crate::k8s_parse::KubeObject;
@@ -112,17 +54,17 @@ impl Display for MultiError {
     }
 }
 
-struct Service<'a, C: KubeContext> {
+struct Service<'a, C: ApplyContext> {
     task_limit: tokio::sync::Semaphore,
     client: kube::Client,
     api_definitions: &'a ApiDefinitions,
     history: History,
     phantom: PhantomData<C>,
 }
-impl<'a, C: KubeContext> Service<'a, C>
+impl<'a, C: ApplyContext> Service<'a, C>
 where
-    <<C as KubeContext>::ManifestPlugin as ManifestPlugin>::Error: 'static,
-    <<C as KubeContext>::FilePlugin as FilePlugin>::Error: 'static,
+    <<C as ApplyContext>::ManifestPlugin as ManifestPlugin>::Error: 'static,
+    <<C as ApplyContext>::FilePlugin as FilePlugin>::Error: 'static,
 {
     fn new(
         parallelism: usize,
@@ -376,13 +318,13 @@ async fn run() -> Result<()> {
             &api_definitions,
         ),
     );
-    let context = _Context {
+    let context = BaseApplyContext {
         content_handler: content_handlers,
         file_plugin: file_plugins,
         manifest_plugin: manifest_plugins,
     };
 
-    let service = Service::new(5, kube_client, &api_definitions, History::new());
+    let service = Service::<BaseApplyContext<_, _, _>>::new(5, kube_client, &api_definitions, History::new());
     let pkg = FSPackage::from(PathBuf::from(path.clone()))?;
     service.apply(&context, pkg.deref(), PathBuilder::new()).await?;
 

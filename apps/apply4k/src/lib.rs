@@ -12,6 +12,7 @@ pub mod k8s_parse;
 pub mod package_path;
 pub mod util;
 pub mod history;
+pub mod apply_context;
 
 #[cfg(test)]
 mod tests;

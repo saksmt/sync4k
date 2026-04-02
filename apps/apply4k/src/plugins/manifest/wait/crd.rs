@@ -4,6 +4,16 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
 use crate::util::timeout::Timeout;
+use kube::CustomResourceExt;
+
+pub fn gvk() -> &'static kube::api::GroupVersionKind {
+    &GVK
+}
+static GVK: std::sync::LazyLock<kube::api::GroupVersionKind> = std::sync::LazyLock::new(|| kube::api::GroupVersionKind {
+    group: Wait::api_resource().group,
+    version: Wait::api_resource().version,
+    kind: Wait::api_resource().kind,
+});
 
 #[derive(CustomResource, Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[kube(group = "client.sync4k", version = "v1", kind = "Wait")]
@@ -15,13 +25,20 @@ pub struct WaitSpec {
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-#[schemars(extend("minProperties" = 1))]
-pub struct WaitObjectSpec {
-    pub from: Option<WaitObjectRefSpec>,
-    /// Filters follow AND logic
-    pub with: Option<Vec<ObjectFilter>>,
-    #[serde(alias = "wait")]
-    pub to: Option<Vec<StateMatcherSpec>>,
+pub enum WaitObjectSpec {
+    #[serde(rename_all = "camelCase")]
+    ByGVK {
+        of_type: GVK,
+        r#with: Vec<ObjectFilter>,
+        #[serde(alias = "wait")]
+        to: Vec<StateMatcherSpec>
+    },
+    #[serde(rename_all = "camelCase")]
+    ByReference {
+        from: WaitObjectRefSpec,
+        #[serde(alias = "wait")]
+        to: Vec<StateMatcherSpec>
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
@@ -79,7 +96,7 @@ pub enum WaitObjectRefSpec {
         pkg: Ref,
         r#match: Option<WaitObjectMatchRefSpec>,
         /// only wait for objects in specified path if they match this filters
-        filter: Option<ObjectFilter>,
+        manifest_filters: Option<Vec<ObjectFilter>>,
     }
 }
 
@@ -95,6 +112,8 @@ pub struct WaitObjectMatchRefSpec {
     name: Option<bool>,
     /// default true, unless overridden in plugin config
     namespace: Option<bool>,
+    /// additional filters to apply when waiting
+    and: Option<Vec<ObjectFilter>>
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
