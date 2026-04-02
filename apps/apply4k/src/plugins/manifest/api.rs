@@ -1,4 +1,5 @@
 use crate::k8s_parse::KubeObject;
+use crate::package_path::ResolvedPath;
 
 use async_trait::async_trait;
 use futures::StreamExt;
@@ -9,7 +10,11 @@ use thiserror::Error;
 pub trait ManifestPlugin {
     type Error: std::error::Error + Send + Sync;
 
-    async fn apply(&self, manifest: KubeObject) -> Result<Vec<KubeObject>, Self::Error>;
+    async fn apply(
+        &self,
+        manifest: KubeObject,
+        manifest_file_path: ResolvedPath,
+    ) -> Result<Vec<KubeObject>, Self::Error>;
 }
 
 #[derive(Error, Debug)]
@@ -27,15 +32,16 @@ impl<A: ManifestPlugin + Sync, B: ManifestPlugin + Sync> ManifestPlugin for (A, 
     async fn apply(
         &self,
         manifest: KubeObject,
+        manifest_file_path: ResolvedPath,
     ) -> Result<Vec<KubeObject>, ErrorSequence<A::Error, B::Error>> {
         let result = self
             .0
-            .apply(manifest)
+            .apply(manifest, manifest_file_path.clone())
             .await
             .map_err(ErrorSequence::Initial)?;
 
         let results = futures::stream::iter(result)
-            .then(|manifest| self.1.apply(manifest))
+            .then(|manifest| self.1.apply(manifest, manifest_file_path.clone()))
             .flat_map(|it| {
                 futures::stream::iter(match it {
                     Ok(results) => results

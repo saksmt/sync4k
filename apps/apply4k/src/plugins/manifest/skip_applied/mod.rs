@@ -1,5 +1,6 @@
 use crate::api_definitions::ApiDefinitions;
 use crate::k8s_parse::KubeObject;
+use crate::package_path::ResolvedPath;
 use crate::plugins::Configurable;
 use crate::plugins::manifest::ManifestPlugin;
 use crate::plugins::manifest::hashing::HASH_ANNOTATION_NAME;
@@ -41,7 +42,11 @@ impl<'a> SkipAlreadyAppliedPlugin<'a> {
 impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
     type Error = kube::Error;
 
-    async fn apply(&self, manifest: KubeObject) -> Result<Vec<KubeObject>, kube::Error> {
+    async fn apply(
+        &self,
+        manifest: KubeObject,
+        _manifest_file_path: ResolvedPath,
+    ) -> Result<Vec<KubeObject>, kube::Error> {
         let gvk = &manifest.gvk;
         let manifest_meta = &manifest.raw_object.metadata;
         if let Some(name) = &manifest_meta.name {

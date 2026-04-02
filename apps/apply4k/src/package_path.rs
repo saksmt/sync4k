@@ -1,3 +1,5 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum RelativePathElement {
@@ -11,8 +13,11 @@ pub(crate) struct ResolvedPathElement(pub(crate) String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct ResolvedPath(pub(crate) Vec<ResolvedPathElement>);
 impl ResolvedPath {
-    pub fn start_with(&self, prefix: ResolvedPath) -> bool {
+    pub fn start_with(&self, prefix: &ResolvedPath) -> bool {
         self.0.starts_with(&prefix.0)
+    }
+    pub fn resolve(&self, child: &RelativePath) -> ResolvedPath {
+        child.resolve_against(self)
     }
 }
 
@@ -37,7 +42,10 @@ impl PathBuilder {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// Reference to a file or package relative to the current file being applied
+/// Absolute paths are not allowed
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "&str", into = "String")]
 pub struct RelativePath (pub(crate) Vec<RelativePathElement>);
 
 impl RelativePath {
@@ -52,10 +60,7 @@ impl RelativePath {
         }
         Ok(RelativePath(elements))
     }
-}
 
-impl RelativePath {
-    
     pub fn resolve_against(&self, base: &ResolvedPath) -> ResolvedPath {
         let mut result = ResolvedPath(base.0.clone());
         for element in self.0.iter() {
@@ -71,3 +76,21 @@ impl RelativePath {
         result
     }
 }
+
+impl TryFrom<&str> for RelativePath {
+    type Error = String;
+
+    fn try_from(value: &str) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+impl Into<String> for RelativePath {
+    fn into(self) -> String {
+        self.0.iter().map(|element| match element {
+            RelativePathElement::Element(s) => s.clone(),
+            RelativePathElement::Parent => "..".to_string(),
+        }).collect::<Vec<String>>().join("/")
+    }
+}
+

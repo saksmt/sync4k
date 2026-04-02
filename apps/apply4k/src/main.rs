@@ -156,7 +156,7 @@ where
         let manifests = futures::future::join_all(manifests.into_iter().map(|manifest| {
             context
                 .manifest_plugin()
-                .apply(manifest)
+                .apply(manifest, child_path.clone().build())
                 .map_err(|e| anyhow::Error::from(e))
         }))
         .await;

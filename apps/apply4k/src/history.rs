@@ -28,12 +28,11 @@ impl<V: Send + Sync + 'static> History<V> {
     }
     
     // should extract all descendants of the given path
-    pub fn get_all(&self, path: ResolvedPath) -> Vec<Arc<V>> {
+    pub fn get_all(&self, path: &ResolvedPath) -> impl Iterator<Item=Arc<V>> {
         self.map
             .range(path.clone()..)
-            .take_while(|entry| entry.key().start_with(path.clone()))
+            .take_while(|entry| entry.key().start_with(path))
             .map(|entry| entry.value().clone())
-            .collect()
     }
 }
 

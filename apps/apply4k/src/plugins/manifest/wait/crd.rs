@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
 use crate::util::timeout::Timeout;
 use kube::CustomResourceExt;
+use crate::package_path::RelativePath;
 
 pub fn gvk() -> &'static kube::api::GroupVersionKind {
     &GVK
@@ -91,9 +92,9 @@ enum ResourceState {
 #[serde(rename_all = "camelCase")]
 #[serde(untagged)]
 pub enum WaitObjectRefSpec {
-    Ref(Ref),
+    Ref(RelativePath),
     Configured {
-        pkg: Ref,
+        pkg: RelativePath,
         r#match: Option<WaitObjectMatchRefSpec>,
         /// only wait for objects in specified path if they match this filters
         manifest_filters: Option<Vec<ObjectFilter>>,
@@ -162,10 +163,5 @@ pub enum ObjectFilter {
         namespace: String
     }
 }
-
-/// Reference to a file or package relative to the current file being applied
-/// Absolute paths are not allowed
-#[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
-pub struct Ref(String);
 
 

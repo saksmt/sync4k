@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use crate::k8s_parse::KubeObject;
+use crate::package_path::ResolvedPath;
 use crate::plugins::Configurable;
 use crate::plugins::manifest::ManifestPlugin;
 
@@ -28,7 +29,11 @@ impl Default for HashingPlugin {
 impl ManifestPlugin for HashingPlugin {
     type Error = !;
 
-    async fn apply(&self, manifest: KubeObject) -> Result<Vec<KubeObject>, !> {
+    async fn apply(
+        &self,
+        manifest: KubeObject,
+        _manifest_file_path: ResolvedPath,
+    ) -> Result<Vec<KubeObject>, !> {
         let mut hasher = Box::new(xxhash_rust::xxh3::Xxh3::default());
 
         manifest.gvk.group.hash(&mut hasher);

@@ -1,8 +1,8 @@
 use crate::api_definitions::ApiDefinitions;
-use crate::history::History;
+use crate::history::{AppliedManifest, History};
 use crate::k8s_parse::KubeObject;
+use crate::package_path::{RelativePath, ResolvedPath};
 use crate::plugins::manifest::ManifestPlugin;
-use crate::plugins::manifest::wait::crd::{StateMatcherSpec, WaitObjectSpec};
 use async_trait::async_trait;
 use backtrace::Backtrace;
 use kube::api::GroupVersionKind;
@@ -38,7 +38,11 @@ pub struct WaitPlugin<'a> {
 impl<'a> ManifestPlugin for WaitPlugin<'a> {
     type Error = Error;
 
-    async fn apply(&self, manifest: KubeObject) -> Result<Vec<KubeObject>, Self::Error> {
+    async fn apply(
+        &self,
+        manifest: KubeObject,
+        _manifest_file_path: ResolvedPath,
+    ) -> Result<Vec<KubeObject>, Self::Error> {
         if crd::gvk() != &manifest.gvk {
             return Ok(Vec::default());
         }
@@ -63,7 +67,6 @@ impl<'a> ManifestPlugin for WaitPlugin<'a> {
     }
 }
 
-
 fn metadata_is_enough(cr: &crd::WaitObjectSpec) -> bool {
     fn only_state_matchers(matchers: &Vec<crd::StateMatcherSpec>) -> bool {
         matchers
@@ -74,4 +77,38 @@ fn metadata_is_enough(cr: &crd::WaitObjectSpec) -> bool {
         crd::WaitObjectSpec::ByGVK { to, .. } => only_state_matchers(to),
         crd::WaitObjectSpec::ByReference { to, .. } => only_state_matchers(to),
     }
+}
+
+impl<'a> WaitPlugin<'a> {
+    fn materialize(
+        &self,
+        this_manifest_path: &ResolvedPath,
+        target_manifest_file_path: &RelativePath,
+        take_from_original: &crd::WaitObjectMatchRefSpec,
+        filter_manifests: &Option<Vec<crd::ObjectFilter>>,
+        conditions: &Vec<crd::StateMatcherSpec>,
+    ) -> Vec<MaterializedWaitOptions> {
+        let resolved_manifest_path = this_manifest_path.resolve(target_manifest_file_path);
+        self.history.get_all(&resolved_manifest_path)
+            .flat_map(|it| it.iter())
+            .filter(|it| match filter_manifests {
+                Some(filter) => manifest_matches(it, filter),
+                None => true,
+            })
+            .map(|it| {
+                
+            });
+        // self.history.get_all(file_reference);
+        todo!()
+    }
+}
+
+fn manifest_matches(manifest: &AppliedManifest, filters: &Vec<crd::ObjectFilter>) -> bool {
+    todo!()
+}
+
+struct MaterializedWaitOptions {
+    of_type: crd::GVK,
+    object_filter: Vec<crd::ObjectFilter>,
+    conditions: Vec<crd::StateMatcherSpec>,
 }

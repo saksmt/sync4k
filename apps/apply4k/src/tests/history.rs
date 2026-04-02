@@ -12,13 +12,13 @@ fn test_history() {
     history.add(path1_1.clone(), ());
     history.add(path2.clone(), ());
 
-    let all_a = history.get_all(path1.clone());
-    assert_eq!(all_a.len(), 2);
+    let all_a = history.get_all(&path1);
+    assert_eq!(all_a.count(), 2);
 
-    let all_c = history.get_all(path2.clone());
-    assert_eq!(all_c.len(), 1);
+    let all_c = history.get_all(&path2);
+    assert_eq!(all_c.count(), 1);
 
     let path_non_existent = ResolvedPath(vec![ResolvedPathElement("d".to_string())]);
-    let all_d = history.get_all(path_non_existent);
-    assert_eq!(all_d.len(), 0);
+    let all_d = history.get_all(&path_non_existent);
+    assert_eq!(all_d.count(), 0);
 }
