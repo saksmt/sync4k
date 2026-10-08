@@ -80,33 +80,25 @@ fn metadata_is_enough(cr: &crd::WaitObjectSpec) -> bool {
 }
 
 impl<'a> WaitPlugin<'a> {
+    #[allow(dead_code)]
     fn materialize(
         &self,
-        this_manifest_path: &ResolvedPath,
-        target_manifest_file_path: &RelativePath,
-        take_from_original: &crd::WaitObjectMatchRefSpec,
-        filter_manifests: &Option<Vec<crd::ObjectFilter>>,
-        conditions: &Vec<crd::StateMatcherSpec>,
+        _this_manifest_path: &ResolvedPath,
+        _target_manifest_file_path: &RelativePath,
+        _take_from_original: &crd::WaitObjectMatchRefSpec,
+        _filter_manifests: &Option<Vec<crd::ObjectFilter>>,
+        _conditions: &Vec<crd::StateMatcherSpec>,
     ) -> Vec<MaterializedWaitOptions> {
-        let resolved_manifest_path = this_manifest_path.resolve(target_manifest_file_path);
-        self.history.get_all(&resolved_manifest_path)
-            .flat_map(|it| it.iter())
-            .filter(|it| match filter_manifests {
-                Some(filter) => manifest_matches(it, filter),
-                None => true,
-            })
-            .map(|it| {
-                
-            });
-        // self.history.get_all(file_reference);
         todo!()
     }
 }
 
-fn manifest_matches(manifest: &AppliedManifest, filters: &Vec<crd::ObjectFilter>) -> bool {
+#[allow(dead_code)]
+fn manifest_matches(_manifest: &AppliedManifest, _filters: &Vec<crd::ObjectFilter>) -> bool {
     todo!()
 }
 
+#[allow(dead_code)]
 struct MaterializedWaitOptions {
     of_type: crd::GVK,
     object_filter: Vec<crd::ObjectFilter>,
