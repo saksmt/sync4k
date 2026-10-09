@@ -19,6 +19,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelectorRequirement, O
 use kube::api::{DynamicObject, GroupVersionKind};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::Duration;
 
 fn parse_wait(yaml: &str) -> crd::Wait {
@@ -1658,7 +1659,7 @@ spec:
         (gvk, Some("default".to_string())),
         vec![Ok(deployment_event("my-deploy", None))],
     );
-    let driver = Box::new(FakeWatchDriver::new(streams));
+    let driver = Arc::new(FakeWatchDriver::new(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 
@@ -1708,7 +1709,7 @@ spec:
         (gvk, Some("default".to_string())),
         vec![Ok(deployment_event("present-deploy", None))],
     );
-    let driver = Box::new(FakeWatchDriver::new(streams));
+    let driver = Arc::new(FakeWatchDriver::new(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 
@@ -1758,7 +1759,7 @@ spec:
         (gvk, Some("default".to_string())),
         vec![Ok(deployment_event("my-deploy", Some(false)))],
     );
-    let driver = Box::new(FakeWatchDriver::new(streams));
+    let driver = Arc::new(FakeWatchDriver::new(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 
@@ -1806,7 +1807,7 @@ spec:
             backtrace: Backtrace::new(),
         })],
     );
-    let driver = Box::new(FakeWatchDriver::new(streams));
+    let driver = Arc::new(FakeWatchDriver::new(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 
@@ -1868,7 +1869,7 @@ spec:
             Ok(deployment_event("second-deploy", None)),
         ],
     );
-    let driver = Box::new(FakeWatchDriver::new(streams));
+    let driver = Arc::new(FakeWatchDriver::new(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 
@@ -1915,7 +1916,7 @@ async fn orchestration_multiple_groups_concurrently() {
         vec![Ok(configmap_event("cm-a"))],
     );
 
-    let driver = Box::new(FakeWatchDriver::new(streams));
+    let driver = Arc::new(FakeWatchDriver::new(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 
@@ -1960,7 +1961,7 @@ async fn orchestration_fail_fast_across_groups() {
         })],
     );
 
-    let driver = Box::new(FakeWatchDriver::new(streams));
+    let driver = Arc::new(FakeWatchDriver::new(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 
@@ -2004,7 +2005,7 @@ spec:
     let mut streams = HashMap::new();
     // Stream closes immediately without emitting any events.
     streams.insert((gvk, Some("default".to_string())), vec![]);
-    let driver = Box::new(FakeWatchDriver::new_closing(streams));
+    let driver = Arc::new(FakeWatchDriver::new_closing(streams));
     let history = History::new();
     let plugin = WaitPlugin::new_with_driver(&history, driver);
 

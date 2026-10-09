@@ -81,6 +81,10 @@ where
         }
     }
 
+    pub(crate) fn history(&self) -> &History {
+        &self.history
+    }
+
     async fn apply(&self, context: &C, package: &dyn Package, path: PathBuilder) -> Result<()> {
         let meta = package.package_meta().await;
         let ctx = context.for_package(&meta).await?;
@@ -311,11 +315,25 @@ async fn run() -> Result<()> {
 
     kube_client.apiserver_version().await?;
 
+    let service = Service::<BaseApplyContext<_, _, _>>::new(
+        5,
+        kube_client.clone(),
+        &api_definitions,
+        History::new(),
+    );
+
     let manifest_plugins = (
         plugins::manifest::HashingPlugin::default(),
-        plugins::manifest::SkipAlreadyAppliedPlugin::new_default(
-            kube_client.clone(),
-            &api_definitions,
+        (
+            plugins::manifest::SkipAlreadyAppliedPlugin::new_default(
+                kube_client.clone(),
+                &api_definitions,
+            ),
+            plugins::manifest::wait::WaitPlugin::new(
+                kube_client.clone(),
+                &api_definitions,
+                service.history(),
+            ),
         ),
     );
     let context = BaseApplyContext {
@@ -323,8 +341,6 @@ async fn run() -> Result<()> {
         file_plugin: file_plugins,
         manifest_plugin: manifest_plugins,
     };
-
-    let service = Service::<BaseApplyContext<_, _, _>>::new(5, kube_client, &api_definitions, History::new());
     let pkg = FSPackage::from(PathBuf::from(path.clone()))?;
     service.apply(&context, pkg.deref(), PathBuilder::new()).await?;
 

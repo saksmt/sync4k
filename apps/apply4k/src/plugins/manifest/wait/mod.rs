@@ -2,6 +2,7 @@ use crate::api_definitions::ApiDefinitions;
 use crate::history::{AppliedManifest, History};
 use crate::k8s_parse::KubeObject;
 use crate::package_path::ResolvedPath;
+use crate::plugins::configurable::NoConfig;
 use crate::plugins::manifest::ManifestPlugin;
 use async_trait::async_trait;
 use backtrace::Backtrace;
@@ -81,9 +82,10 @@ pub struct PendingTarget {
     pub(crate) matching_objects: HashSet<String>,
 }
 
+#[derive(Clone)]
 #[allow(dead_code)]
 pub struct WaitPlugin<'a> {
-    driver: Box<dyn WatchDriver + 'a>,
+    driver: Arc<dyn WatchDriver + Send + Sync + 'a>,
     history: &'a History,
 }
 
@@ -132,10 +134,13 @@ impl ManifestPlugin for WaitPlugin<'_> {
     }
 }
 
+impl<'a> NoConfig for WaitPlugin<'a> {}
+
+#[allow(dead_code)]
 impl<'a> WaitPlugin<'a> {
     pub fn new(kube: kube::Client, discovery: &'a ApiDefinitions, history: &'a History) -> Self {
         Self {
-            driver: Box::new(KubeWatchDriver { kube, discovery }),
+            driver: Arc::new(KubeWatchDriver { kube, discovery }),
             history,
         }
     }
@@ -147,12 +152,12 @@ impl<'a> WaitPlugin<'a> {
         history: &'a History,
         _discovery: &'a ApiDefinitions,
     ) -> WaitPlugin<'a> {
-        Self::new_with_driver(history, Box::new(NoOpWatchDriver))
+        Self::new_with_driver(history, Arc::new(NoOpWatchDriver))
     }
 
     pub(crate) fn new_with_driver(
         history: &'a History,
-        driver: Box<dyn WatchDriver + 'a>,
+        driver: Arc<dyn WatchDriver + Send + Sync + 'a>,
     ) -> WaitPlugin<'a> {
         WaitPlugin { driver, history }
     }
@@ -448,6 +453,7 @@ pub(crate) trait WatchDriver: Send + Sync {
     >;
 }
 
+#[allow(dead_code)]
 struct KubeWatchDriver<'a> {
     kube: kube::Client,
     discovery: &'a ApiDefinitions,
