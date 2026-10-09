@@ -1,10 +1,13 @@
+use crate::api_definitions::ApiDefinitions;
+use crate::history::{AppliedManifest, History};
+use crate::package_path::{ResolvedPath, ResolvedPathElement};
 use crate::plugins::manifest::wait::crd;
 use crate::plugins::manifest::wait::model;
 use crate::plugins::manifest::wait::model::{
     EvaluationResult, JsonPathCondition, PerResourceStatusCondition, PresenceCondition,
     StatusCondition, WaitCondition, WaitTarget,
 };
-use crate::plugins::manifest::wait::{build_watcher_config, event_matches_annotations};
+use crate::plugins::manifest::wait::{WaitPlugin, build_watcher_config, event_matches_annotations};
 use jsonpath_rust::JsonPath;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelectorRequirement, ObjectMeta};
 use kube::api::{DynamicObject, GroupVersionKind};
@@ -17,11 +20,15 @@ fn parse_wait(yaml: &str) -> crd::Wait {
 
 fn targets_from_wait(yaml: &str) -> Vec<model::WaitTarget> {
     let wait = parse_wait(yaml);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+    let path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
     wait.spec
         .objects
         .0
         .iter()
-        .map(model::from_crd)
+        .map(|spec| model::from_crd(&plugin, &path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -577,14 +584,46 @@ spec:
     ));
 }
 
+fn applied_manifest(gvk: GroupVersionKind, name: &str, namespace: Option<&str>) -> AppliedManifest {
+    let mut labels = BTreeMap::new();
+    labels.insert("sync4k.io/managed-by".to_string(), "apply4k".to_string());
+    labels.insert("env".to_string(), "prod".to_string());
+    let mut annotations = BTreeMap::new();
+    annotations.insert("apply.sync4k/hash".to_string(), "abc123".to_string());
+    AppliedManifest {
+        gvk,
+        name: name.to_string(),
+        namespace: namespace.map(String::from),
+        labels,
+        annotations,
+    }
+}
+
 #[test]
-fn convert_package_reference_returns_unsupported_error() {
+fn materialize_package_reference_to_file() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let ref_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base.yaml".to_string()),
+    ]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    history.add(
+        ref_path,
+        vec![applied_manifest(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            "my-deploy",
+            Some("default"),
+        )],
+    );
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
     let wait = parse_wait(
         r#"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
-  name: unsupported-ref-wait
+  name: ref-wait
 spec:
   timeout: 1m
   objects:
@@ -595,12 +634,519 @@ spec:
 "#,
     );
 
-    assert_eq!(wait.spec.objects.0.len(), 1);
-    let result = model::from_crd(&wait.spec.objects.0[0]);
+    let targets: Vec<_> = wait
+        .spec
+        .objects
+        .0
+        .iter()
+        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conversion should succeed")
+        .into_iter()
+        .flatten()
+        .collect();
+
+    assert_eq!(targets.len(), 1);
+    let target = &targets[0];
+    assert_eq!(
+        target.gvk,
+        GroupVersionKind::gvk("apps", "v1", "Deployment")
+    );
+    assert!(
+        target
+            .selectors
+            .contains(&model::ObjectSelector::Name("my-deploy".to_string()))
+    );
+    assert!(
+        target
+            .selectors
+            .contains(&model::ObjectSelector::Namespace("default".to_string()))
+    );
+    assert!(target.is_metadata_only());
+}
+
+#[test]
+fn materialize_configured_package_reference_with_match_by() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let ref_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base".to_string()),
+    ]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    history.add(
+        ref_path,
+        vec![
+            applied_manifest(
+                GroupVersionKind::gvk("apps", "v1", "Deployment"),
+                "my-deploy",
+                Some("default"),
+            ),
+            applied_manifest(
+                GroupVersionKind::gvk("", "v1", "ConfigMap"),
+                "my-config",
+                Some("kube-system"),
+            ),
+        ],
+    );
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: configured-ref-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source:
+          package: ./base
+          matchBy:
+            matchName: false
+            matchNamespace: false
+            labels:
+              - sync4k.io/managed-by
+            annotations:
+              - apply.sync4k/hash
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let targets: Vec<_> = wait
+        .spec
+        .objects
+        .0
+        .iter()
+        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conversion should succeed")
+        .into_iter()
+        .flatten()
+        .collect();
+
+    assert_eq!(targets.len(), 2);
+    for target in &targets {
+        assert!(
+            !target
+                .selectors
+                .iter()
+                .any(|s| matches!(s, model::ObjectSelector::Name(_)))
+        );
+        assert!(
+            !target
+                .selectors
+                .iter()
+                .any(|s| matches!(s, model::ObjectSelector::Namespace(_)))
+        );
+        let labels = target
+            .selectors
+            .iter()
+            .find_map(|s| match s {
+                model::ObjectSelector::Labels(labels) => Some(labels),
+                _ => None,
+            })
+            .expect("labels selector should be present");
+        assert_eq!(
+            labels.get("sync4k.io/managed-by"),
+            Some(&"apply4k".to_string())
+        );
+        let annotations = target
+            .selectors
+            .iter()
+            .find_map(|s| match s {
+                model::ObjectSelector::Annotations(annotations) => Some(annotations),
+                _ => None,
+            })
+            .expect("annotations selector should be present");
+        assert_eq!(
+            annotations.get("apply.sync4k/hash"),
+            Some(&"abc123".to_string())
+        );
+    }
+}
+
+#[test]
+fn materialize_package_reference_with_manifest_filters() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let ref_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base".to_string()),
+    ]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    history.add(
+        ref_path,
+        vec![
+            applied_manifest(
+                GroupVersionKind::gvk("apps", "v1", "Deployment"),
+                "my-deploy",
+                Some("default"),
+            ),
+            applied_manifest(
+                GroupVersionKind::gvk("", "v1", "ConfigMap"),
+                "my-config",
+                Some("default"),
+            ),
+        ],
+    );
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: filtered-ref-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source:
+          package: ./base
+          manifestFilters:
+            - apiVersion: apps/v1
+              kind: Deployment
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let targets: Vec<_> = wait
+        .spec
+        .objects
+        .0
+        .iter()
+        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conversion should succeed")
+        .into_iter()
+        .flatten()
+        .collect();
+
+    assert_eq!(targets.len(), 1);
+    assert_eq!(
+        targets[0].gvk,
+        GroupVersionKind::gvk("apps", "v1", "Deployment")
+    );
+    assert!(
+        targets[0]
+            .selectors
+            .contains(&model::ObjectSelector::Name("my-deploy".to_string()))
+    );
+}
+
+#[test]
+fn materialize_package_reference_to_unapplied_path_fails() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: missing-ref-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source: ./base.yaml
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let result = model::from_crd(&plugin, &wait_path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
-        Err(crate::plugins::manifest::wait::Error::UnsupportedPackageReference { .. })
+        Err(crate::plugins::manifest::wait::Error::UnresolvedReferencePath { .. })
     ));
+}
+
+fn manifest_with_labels_annotations(
+    gvk: GroupVersionKind,
+    name: &str,
+    namespace: Option<&str>,
+    labels: BTreeMap<String, String>,
+    annotations: BTreeMap<String, String>,
+) -> AppliedManifest {
+    AppliedManifest {
+        gvk,
+        name: name.to_string(),
+        namespace: namespace.map(String::from),
+        labels,
+        annotations,
+    }
+}
+
+#[test]
+fn materialize_descendant_manifests_under_referenced_directory() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let base_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base".to_string()),
+    ]);
+    let child_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base".to_string()),
+        ResolvedPathElement("child.yaml".to_string()),
+    ]);
+    let sibling_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("sibling".to_string()),
+    ]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    history.add(
+        base_path,
+        vec![applied_manifest(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            "parent-deploy",
+            Some("default"),
+        )],
+    );
+    history.add(
+        child_path,
+        vec![applied_manifest(
+            GroupVersionKind::gvk("", "v1", "ConfigMap"),
+            "child-config",
+            Some("default"),
+        )],
+    );
+    history.add(
+        sibling_path,
+        vec![applied_manifest(
+            GroupVersionKind::gvk("", "v1", "Secret"),
+            "sibling-secret",
+            Some("default"),
+        )],
+    );
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: descendant-ref-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source:
+          package: ./base
+          matchBy:
+            matchName: true
+            matchNamespace: true
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let targets: Vec<_> = wait
+        .spec
+        .objects
+        .0
+        .iter()
+        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conversion should succeed")
+        .into_iter()
+        .flatten()
+        .collect();
+
+    assert_eq!(targets.len(), 2);
+    assert!(targets.iter().any(|t| {
+        t.selectors
+            .contains(&model::ObjectSelector::Name("parent-deploy".to_string()))
+    }));
+    assert!(targets.iter().any(|t| {
+        t.selectors
+            .contains(&model::ObjectSelector::Name("child-config".to_string()))
+    }));
+    assert!(!targets.iter().any(|t| {
+        t.selectors
+            .contains(&model::ObjectSelector::Name("sibling-secret".to_string()))
+    }));
+}
+
+#[test]
+fn materialize_manifest_filters_yielding_zero_matches_fails() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let ref_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base".to_string()),
+    ]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    history.add(
+        ref_path,
+        vec![applied_manifest(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            "my-deploy",
+            Some("default"),
+        )],
+    );
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: zero-match-filter-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source:
+          package: ./base
+          manifestFilters:
+            - apiVersion: v1
+              kind: Pod
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let result = model::from_crd(&plugin, &wait_path, &wait.spec.objects.0[0]);
+    assert!(matches!(
+        result,
+        Err(crate::plugins::manifest::wait::Error::UnresolvedReferencePath { .. })
+    ));
+}
+
+#[test]
+fn materialize_manifest_without_namespace_omits_namespace_selector() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let ref_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base.yaml".to_string()),
+    ]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    history.add(
+        ref_path,
+        vec![applied_manifest(
+            GroupVersionKind::gvk("rbac.authorization.k8s.io", "v1", "ClusterRole"),
+            "my-role",
+            None,
+        )],
+    );
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: cluster-ref-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source: ./base.yaml
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let targets: Vec<_> = wait
+        .spec
+        .objects
+        .0
+        .iter()
+        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conversion should succeed")
+        .into_iter()
+        .flatten()
+        .collect();
+
+    assert_eq!(targets.len(), 1);
+    assert!(
+        !targets[0]
+            .selectors
+            .iter()
+            .any(|s| matches!(s, model::ObjectSelector::Namespace(_)))
+    );
+}
+
+#[test]
+fn materialize_absent_label_and_annotation_keys_are_omitted() {
+    let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let ref_path = ResolvedPath(vec![
+        ResolvedPathElement("wait".to_string()),
+        ResolvedPathElement("base.yaml".to_string()),
+    ]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    history.add(
+        ref_path,
+        vec![manifest_with_labels_annotations(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            "my-deploy",
+            Some("default"),
+            BTreeMap::from([("env".to_string(), "prod".to_string())]),
+            BTreeMap::from([("apply.sync4k/hash".to_string(), "abc123".to_string())]),
+        )],
+    );
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: missing-keys-ref-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source:
+          package: ./base.yaml
+          matchBy:
+            matchName: false
+            matchNamespace: false
+            labels:
+              - missing.label/key
+            annotations:
+              - missing.annotation/key
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let targets: Vec<_> = wait
+        .spec
+        .objects
+        .0
+        .iter()
+        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conversion should succeed")
+        .into_iter()
+        .flatten()
+        .collect();
+
+    assert_eq!(targets.len(), 1);
+    assert!(
+        !targets[0]
+            .selectors
+            .iter()
+            .any(|s| matches!(s, model::ObjectSelector::Labels(_)))
+    );
+    assert!(
+        !targets[0]
+            .selectors
+            .iter()
+            .any(|s| matches!(s, model::ObjectSelector::Annotations(_)))
+    );
 }
 
 fn make_object(status: serde_json::Value) -> DynamicObject {
@@ -897,7 +1443,11 @@ spec:
 "#,
     );
 
-    let result = model::from_crd(&wait.spec.objects.0[0]);
+    let history = History::new();
+    let definitions = ApiDefinitions::new();
+    let plugin = WaitPlugin::new_for_test(&history, &definitions);
+    let path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
+    let result = model::from_crd(&plugin, &path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
         Err(crate::plugins::manifest::wait::Error::InvalidJsonPath { .. })

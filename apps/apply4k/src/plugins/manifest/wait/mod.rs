@@ -1,7 +1,7 @@
 use crate::api_definitions::ApiDefinitions;
 use crate::history::{AppliedManifest, History};
 use crate::k8s_parse::KubeObject;
-use crate::package_path::{RelativePath, ResolvedPath};
+use crate::package_path::ResolvedPath;
 use crate::plugins::manifest::ManifestPlugin;
 use async_trait::async_trait;
 use backtrace::Backtrace;
@@ -11,7 +11,7 @@ use kube::core::dynamic::ParseDynamicObjectError;
 use kube::runtime::WatchStreamExt;
 use snafu::IntoError;
 use snafu::prelude::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
 
 pub mod crd;
@@ -31,8 +31,8 @@ pub enum Error {
         backtrace: Backtrace,
         source_document_name: String,
     },
-    #[snafu(display("PackageReference wait targets are not yet supported"))]
-    UnsupportedPackageReference { backtrace: Backtrace },
+    #[snafu(display("Referenced path has no applied manifests: {path}"))]
+    UnresolvedReferencePath { path: String, backtrace: Backtrace },
     #[snafu(display("Failed to parse JSONPath expression {expression}: {source:?}"))]
     InvalidJsonPath {
         source: jsonpath_rust::JsonPathParserError,
@@ -47,6 +47,11 @@ pub enum Error {
     #[snafu(display("Watcher error: {source:?}"))]
     Watcher {
         source: Box<kube::runtime::watcher::Error>,
+        backtrace: Backtrace,
+    },
+    #[snafu(display("Wait orchestration is not implemented: {details}"))]
+    NotYetImplemented {
+        details: String,
         backtrace: Backtrace,
     },
 }
@@ -66,7 +71,7 @@ impl ManifestPlugin for WaitPlugin<'_> {
     async fn apply(
         &self,
         manifest: KubeObject,
-        _manifest_file_path: ResolvedPath,
+        manifest_file_path: ResolvedPath,
     ) -> Result<Vec<KubeObject>, Self::Error> {
         if crd::gvk() != &manifest.gvk {
             return Ok(Vec::default());
@@ -84,7 +89,7 @@ impl ManifestPlugin for WaitPlugin<'_> {
             .objects
             .0
             .iter()
-            .map(model::from_crd)
+            .map(|spec| model::from_crd(self, &manifest_file_path, spec))
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .flatten()
@@ -93,10 +98,36 @@ impl ManifestPlugin for WaitPlugin<'_> {
         let (_metadata_based, _complex): (Vec<_>, Vec<_>) =
             targets.iter().partition(|target| target.is_metadata_only());
 
-        // Phase 4 will materialize PackageReference targets and Phase 5 will
-        // orchestrate the global timeout. For now, the watcher construction
-        // helpers below are used directly by unit tests.
-        todo!()
+        // Phase 4 materializes PackageReference targets; Phase 5 will
+        // orchestrate the global timeout and watcher lifecycle. Returning an
+        // explicit error keeps production code from panicking while tests
+        // exercise the materialization and watcher helper functions below.
+        error::NotYetImplemented {
+            details: "Wait plugin target orchestration not yet implemented".to_string(),
+        }
+        .fail()
+    }
+}
+
+#[cfg(test)]
+impl<'a> WaitPlugin<'a> {
+    pub(crate) fn new_for_test(
+        history: &'a History,
+        discovery: &'a ApiDefinitions,
+    ) -> WaitPlugin<'a> {
+        // `kube::Client::try_from` needs a Tokio reactor context. Create a
+        // dedicated runtime, build the client inside it, and leak the runtime
+        // so the client's internal tower buffer remains valid for the plugin
+        // lifetime. This is only used in unit tests.
+        let runtime: &'static tokio::runtime::Runtime =
+            Box::leak(Box::new(tokio::runtime::Runtime::new().unwrap()));
+        let config = kube::Config::new("http://localhost:1".parse().unwrap());
+        let kube = runtime.block_on(async { kube::Client::try_from(config).unwrap() });
+        WaitPlugin {
+            kube,
+            discovery,
+            history,
+        }
     }
 }
 
@@ -170,25 +201,202 @@ impl WaitPlugin<'_> {
         })))
     }
 
-    /// Phase 4 placeholder for materializing a `PackageReference` target into
-    /// concrete `WaitTarget` objects by resolving the referenced manifest.
+    /// Materialize a `PackageReference` target into concrete `WaitTarget`
+    /// objects by resolving the referenced path against the current manifest's
+    /// resolved path and reading already-applied manifests from `History`.
     #[allow(dead_code)]
     fn materialize(
         &self,
-        _this_manifest_path: &ResolvedPath,
-        _target_manifest_file_path: &RelativePath,
-        _take_from_original: &crd::WaitObjectMatchRefSpec,
-        _filter_manifests: Option<&[crd::ObjectSelector]>,
-        _conditions: &[crd::WaitTarget],
-    ) -> Vec<model::WaitTarget> {
-        todo!()
+        this_manifest_path: &ResolvedPath,
+        reference: &crd::WaitPackageReference,
+    ) -> Result<Vec<model::WaitTarget>, Error> {
+        let (target_path, match_by, manifest_filters) = match &reference.source {
+            crd::WaitObjectRefSpec::Manifest(path) => (path, None, None),
+            crd::WaitObjectRefSpec::Configured {
+                package,
+                match_by,
+                manifest_filters,
+            } => (package, match_by.as_ref(), manifest_filters.as_deref()),
+        };
+
+        let resolved_path = this_manifest_path.resolve(target_path);
+        let filters = manifest_filters.unwrap_or_default();
+        let conditions = model::convert_conditions(&reference.wait_for)?;
+
+        let history_entries: Vec<_> = self.history.get_all(&resolved_path).collect();
+        let matched: Vec<_> = history_entries
+            .iter()
+            .flat_map(|manifests| manifests.iter())
+            .filter(|manifest| manifest_matches(manifest, filters))
+            .map(|manifest| build_target_from_manifest(manifest, match_by, &conditions))
+            .collect();
+
+        if matched.is_empty() {
+            return error::UnresolvedReferencePath {
+                path: resolved_path_to_string(&resolved_path),
+            }
+            .fail();
+        }
+
+        Ok(matched)
     }
 }
 
-/// Phase 4 placeholder for applying manifest filters to an `AppliedManifest`.
-#[allow(dead_code)]
-fn manifest_matches(_manifest: &AppliedManifest, _filters: &[crd::ObjectSelector]) -> bool {
-    todo!()
+fn build_target_from_manifest(
+    manifest: &AppliedManifest,
+    match_by: Option<&crd::WaitObjectMatchRefSpec>,
+    conditions: &[model::WaitCondition],
+) -> model::WaitTarget {
+    let mut selectors = Vec::new();
+
+    let match_name = match_by.and_then(|m| m.match_name).unwrap_or(true);
+    let match_namespace = match_by.and_then(|m| m.match_namespace).unwrap_or(true);
+
+    if match_name {
+        selectors.push(model::ObjectSelector::Name(manifest.name.clone()));
+    }
+    if match_namespace {
+        if let Some(namespace) = manifest.namespace.clone() {
+            selectors.push(model::ObjectSelector::Namespace(namespace));
+        }
+    }
+
+    // Only emit a label selector when at least one requested key exists on the
+    // manifest. If `match_by.labels` requests keys the manifest does not have,
+    // those keys are silently omitted; when none remain, no label selector is
+    // produced. This keeps generated selectors from matching every object in the
+    // API because of an empty label map.
+    let label_keys: HashSet<_> = match_by
+        .and_then(|m| m.labels.as_ref())
+        .map(|labels| labels.iter().cloned().collect())
+        .unwrap_or_default();
+    let labels: HashMap<String, String> = manifest
+        .labels
+        .iter()
+        .filter(|(key, _)| label_keys.contains(*key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !labels.is_empty() {
+        selectors.push(model::ObjectSelector::Labels(labels));
+    }
+
+    // Same silent-omission rule as labels: absent annotation keys are dropped,
+    // and if nothing remains no annotation selector is generated.
+    let annotation_keys: HashSet<_> = match_by
+        .and_then(|m| m.annotations.as_ref())
+        .map(|annotations| annotations.iter().cloned().collect())
+        .unwrap_or_default();
+    let annotations: HashMap<String, String> = manifest
+        .annotations
+        .iter()
+        .filter(|(key, _)| annotation_keys.contains(*key))
+        .map(|(key, value)| (key.clone(), value.clone()))
+        .collect();
+    if !annotations.is_empty() {
+        selectors.push(model::ObjectSelector::Annotations(annotations));
+    }
+
+    if let Some(additional) = match_by.and_then(|m| m.additional_filters.as_ref()) {
+        selectors.extend(additional.iter().flat_map(model::convert_selector));
+    }
+
+    model::WaitTarget {
+        gvk: manifest.gvk.clone(),
+        selectors,
+        conditions: conditions.to_vec(),
+    }
+}
+
+fn manifest_matches(manifest: &AppliedManifest, filters: &[crd::ObjectSelector]) -> bool {
+    filters
+        .iter()
+        .all(|filter| manifest_matches_filter(manifest, filter))
+}
+
+fn manifest_matches_filter(manifest: &AppliedManifest, filter: &crd::ObjectSelector) -> bool {
+    match filter {
+        crd::ObjectSelector::ByNamespacedName {
+            api_version,
+            kind,
+            name,
+            namespace,
+        } => {
+            gvk_matches(manifest, api_version, kind)
+                && manifest.name == *name
+                && manifest.namespace.as_deref() == Some(namespace)
+        }
+        crd::ObjectSelector::ByName {
+            api_version,
+            kind,
+            name,
+        } => gvk_matches(manifest, api_version, kind) && manifest.name == *name,
+        crd::ObjectSelector::GroupVersionKind { api_version, kind } => {
+            gvk_matches(manifest, api_version, kind)
+        }
+        crd::ObjectSelector::Kind { kind } => manifest.gvk.kind == *kind,
+        crd::ObjectSelector::ApiVersion { api_version } => {
+            api_version_matches(manifest, api_version)
+        }
+        crd::ObjectSelector::Labels { labels } => labels
+            .iter()
+            .all(|(key, value)| manifest.labels.get(key).map(String::as_str) == Some(value)),
+        crd::ObjectSelector::LabelSelector { label_selector } => {
+            label_selector_matches(manifest, label_selector)
+        }
+        crd::ObjectSelector::Annotations { annotations } => annotations
+            .iter()
+            .all(|(key, value)| manifest.annotations.get(key).map(String::as_str) == Some(value)),
+        crd::ObjectSelector::InNamespace { namespace } => {
+            manifest.namespace.as_deref() == Some(namespace)
+        }
+    }
+}
+
+fn gvk_matches(manifest: &AppliedManifest, api_version: &str, kind: &str) -> bool {
+    let (group, version) = parse_api_version(api_version);
+    manifest.gvk.group == group && manifest.gvk.version == version && manifest.gvk.kind == kind
+}
+
+fn api_version_matches(manifest: &AppliedManifest, api_version: &str) -> bool {
+    let (group, version) = parse_api_version(api_version);
+    manifest.gvk.group == group && manifest.gvk.version == version
+}
+
+fn parse_api_version(api_version: &str) -> (String, String) {
+    let mut parts = api_version.splitn(2, '/');
+    let first = parts.next().unwrap_or("");
+    match parts.next() {
+        Some(version) => (first.to_string(), version.to_string()),
+        None => (String::new(), first.to_string()),
+    }
+}
+
+fn label_selector_matches(
+    manifest: &AppliedManifest,
+    requirement: &k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement,
+) -> bool {
+    let values = requirement.values.as_deref().unwrap_or_default();
+    match requirement.operator.as_str() {
+        "In" => values
+            .iter()
+            .any(|value| manifest.labels.get(&requirement.key).map(String::as_str) == Some(value)),
+        "NotIn" => manifest
+            .labels
+            .get(&requirement.key)
+            .map(|value| !values.contains(value))
+            .unwrap_or(true),
+        "Exists" => manifest.labels.contains_key(&requirement.key),
+        "DoesNotExist" => !manifest.labels.contains_key(&requirement.key),
+        _ => false,
+    }
+}
+
+fn resolved_path_to_string(path: &ResolvedPath) -> String {
+    path.0
+        .iter()
+        .map(|element| element.0.as_str())
+        .collect::<Vec<_>>()
+        .join("/")
 }
 
 #[allow(dead_code)]
@@ -315,6 +523,10 @@ pub(crate) fn event_matches_annotations(
         kube::runtime::watcher::Event::Apply(obj)
         | kube::runtime::watcher::Event::Delete(obj)
         | kube::runtime::watcher::Event::InitApply(obj) => &obj.metadata,
+        // `Init` and `InitDone` carry no object data, so annotation filters
+        // cannot be evaluated. Passing them through lets the watcher finish
+        // its initial listing and report readiness; object-level filtering is
+        // applied to every `Apply`/`Delete`/`InitApply` event that follows.
         kube::runtime::watcher::Event::Init | kube::runtime::watcher::Event::InitDone => {
             return true;
         }

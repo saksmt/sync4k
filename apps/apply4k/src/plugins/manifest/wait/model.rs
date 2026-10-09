@@ -1,3 +1,4 @@
+use crate::package_path::ResolvedPath;
 use crate::plugins::manifest::wait::crd;
 use jsonpath_rust::JsonPath;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
@@ -221,14 +222,19 @@ fn json_path_result_is_truthy(value: &Value) -> bool {
 /// Convert a CRD wait-object specification into one or more resolved internal
 /// wait targets.
 ///
-/// `Resource` targets convert directly. `PackageReference` targets are not yet
-/// supported and will return an error.
+/// `Resource` targets convert directly. `PackageReference` targets are
+/// materialized by resolving the referenced path against
+/// `this_manifest_path` and reading already-applied manifests from `History`.
 #[allow(dead_code)]
-pub(crate) fn from_crd(spec: &crd::WaitObjectSpec) -> Result<Vec<WaitTarget>, super::Error> {
+pub(crate) fn from_crd(
+    plugin: &super::WaitPlugin,
+    this_manifest_path: &ResolvedPath,
+    spec: &crd::WaitObjectSpec,
+) -> Result<Vec<WaitTarget>, super::Error> {
     match spec {
         crd::WaitObjectSpec::Resource(resource) => Ok(vec![from_resource(resource)?]),
-        crd::WaitObjectSpec::PackageReference(_) => {
-            super::error::UnsupportedPackageReference.fail()
+        crd::WaitObjectSpec::PackageReference(reference) => {
+            plugin.materialize(this_manifest_path, reference)
         }
     }
 }
@@ -240,22 +246,29 @@ fn from_resource(resource: &crd::WaitResource) -> Result<WaitTarget, super::Erro
         .iter()
         .flat_map(convert_selector)
         .collect();
-    let mut conditions: Vec<WaitCondition> = resource
-        .wait_for
-        .iter()
-        .map(convert_condition)
-        .collect::<Result<Vec<_>, _>>()?;
-
-    // Default to presence: present when no conditions are specified.
-    if conditions.is_empty() {
-        conditions.push(WaitCondition::Presence(PresenceCondition::Present));
-    }
+    let conditions = convert_conditions(&resource.wait_for)?;
 
     Ok(WaitTarget {
         gvk,
         selectors,
         conditions,
     })
+}
+
+pub(crate) fn convert_conditions(
+    conditions: &[crd::WaitTarget],
+) -> Result<Vec<WaitCondition>, super::Error> {
+    let mut result: Vec<WaitCondition> = conditions
+        .iter()
+        .map(convert_condition)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Default to presence: present when no conditions are specified.
+    if result.is_empty() {
+        result.push(WaitCondition::Presence(PresenceCondition::Present));
+    }
+
+    Ok(result)
 }
 
 fn to_kube_gvk(crd_gvk: &crd::GVK) -> GroupVersionKind {
@@ -274,7 +287,7 @@ fn to_kube_gvk(crd_gvk: &crd::GVK) -> GroupVersionKind {
     GroupVersionKind::gvk(&group, &version, &crd_gvk.kind)
 }
 
-fn convert_selector(selector: &crd::ObjectSelector) -> Vec<ObjectSelector> {
+pub(crate) fn convert_selector(selector: &crd::ObjectSelector) -> Vec<ObjectSelector> {
     match selector {
         crd::ObjectSelector::ByNamespacedName {
             name, namespace, ..
@@ -299,7 +312,9 @@ fn convert_selector(selector: &crd::ObjectSelector) -> Vec<ObjectSelector> {
     }
 }
 
-fn convert_condition(condition: &crd::WaitTarget) -> Result<WaitCondition, super::Error> {
+pub(crate) fn convert_condition(
+    condition: &crd::WaitTarget,
+) -> Result<WaitCondition, super::Error> {
     Ok(match condition {
         crd::WaitTarget::Presence(state) => WaitCondition::Presence(match state {
             crd::ResourceState::Present => PresenceCondition::Present,

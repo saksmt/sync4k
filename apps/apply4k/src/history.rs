@@ -1,9 +1,10 @@
-use std::collections::BTreeMap;
 use crate::package_path::ResolvedPath;
 use crossbeam_skiplist::SkipMap;
-use std::sync::Arc;
 use kube::api::GroupVersionKind;
+use std::collections::BTreeMap;
+use std::sync::Arc;
 
+#[derive(Clone)]
 pub struct AppliedManifest {
     pub gvk: GroupVersionKind,
     pub name: String,
@@ -26,9 +27,9 @@ impl<V: Send + Sync + 'static> History<V> {
     pub fn add(&self, path: ResolvedPath, value: V) {
         self.map.insert(path, Arc::new(value));
     }
-    
+
     // should extract all descendants of the given path
-    pub fn get_all(&self, path: &ResolvedPath) -> impl Iterator<Item=Arc<V>> {
+    pub fn get_all(&self, path: &ResolvedPath) -> impl Iterator<Item = Arc<V>> {
         self.map
             .range(path.clone()..)
             .take_while(|entry| entry.key().start_with(path))
