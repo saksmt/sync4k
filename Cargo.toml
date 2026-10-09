@@ -71,4 +71,5 @@ schemars = "1.0.4"
 crossbeam-skiplist = "0.1.3"
 backtrace = "0.3.76"
 error-stack = "0.7.0"
+jsonpath-rust = "0.7.5"
 snafu = { version = "0.9.0", features = ["backtraces-impl-backtrace-crate", "futures", "std", "alloc"] }

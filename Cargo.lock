@@ -69,6 +69,7 @@ dependencies = [
  "futures",
  "http",
  "itertools",
+ "jsonpath-rust",
  "k8s-openapi",
  "kube",
  "log",
