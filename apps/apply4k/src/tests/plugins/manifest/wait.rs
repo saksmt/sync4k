@@ -1,18 +1,25 @@
 use crate::api_definitions::ApiDefinitions;
 use crate::history::{AppliedManifest, History};
+use crate::k8s_parse::KubeObject;
 use crate::package_path::{ResolvedPath, ResolvedPathElement};
+use crate::plugins::manifest::ManifestPlugin;
 use crate::plugins::manifest::wait::crd;
 use crate::plugins::manifest::wait::model;
 use crate::plugins::manifest::wait::model::{
     EvaluationResult, JsonPathCondition, PerResourceStatusCondition, PresenceCondition,
     StatusCondition, WaitCondition, WaitTarget,
 };
-use crate::plugins::manifest::wait::{WaitPlugin, build_watcher_config, event_matches_annotations};
+use crate::plugins::manifest::wait::{
+    Error, FakeWatchDriver, WaitPlugin, build_group_watcher_config, build_watcher_config,
+    event_matches_annotations,
+};
+use backtrace::Backtrace;
 use jsonpath_rust::JsonPath;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelectorRequirement, ObjectMeta};
 use kube::api::{DynamicObject, GroupVersionKind};
 use serde_json::json;
 use std::collections::{BTreeMap, HashMap};
+use std::time::Duration;
 
 fn parse_wait(yaml: &str) -> crd::Wait {
     serde_yaml::from_str(yaml).expect("wait manifest should parse")
@@ -1582,4 +1589,492 @@ fn annotation_filter_filters_out_wrong_value() {
         .map(|(k, v)| (k.to_string(), v.to_string()))
         .collect();
     assert!(!event_matches_annotations(&event, &required));
+}
+
+fn object_with_name(gvk: &GroupVersionKind, name: &str) -> DynamicObject {
+    let api_version = if gvk.group.is_empty() {
+        gvk.version.clone()
+    } else {
+        format!("{}/{}", gvk.group, gvk.version)
+    };
+    DynamicObject {
+        types: Some(kube::core::TypeMeta {
+            api_version,
+            kind: gvk.kind.clone(),
+        }),
+        metadata: ObjectMeta {
+            name: Some(name.to_string()),
+            namespace: Some("default".to_string()),
+            ..ObjectMeta::default()
+        },
+        data: serde_json::Value::Object(serde_json::Map::default()),
+    }
+}
+
+fn deployment_event(
+    name: &str,
+    ready: Option<bool>,
+) -> kube::runtime::watcher::Event<DynamicObject> {
+    let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let mut obj = object_with_name(&gvk, name);
+    if let Some(ready) = ready {
+        obj.data = json!({
+            "status": {
+                "conditions": [{"type": "Ready", "status": if ready { "True" } else { "False" }}]
+            }
+        });
+    }
+    kube::runtime::watcher::Event::Apply(obj)
+}
+
+#[tokio::test]
+async fn orchestration_all_satisfied_immediately() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: immediate-wait
+spec:
+  timeout: 5s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: my-deploy
+            namespace: default
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let mut streams = HashMap::new();
+    streams.insert(
+        (gvk, Some("default".to_string())),
+        vec![Ok(deployment_event("my-deploy", None))],
+    );
+    let driver = Box::new(FakeWatchDriver::new(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let result = plugin.wait_all(Duration::from_secs(5), targets).await;
+    assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+}
+
+#[tokio::test]
+async fn orchestration_timeout_when_target_missing() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: missing-wait
+spec:
+  timeout: 50ms
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: present-deploy
+            namespace: default
+        waitFor:
+          - presence: present
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: missing-deploy
+            namespace: default
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let mut streams = HashMap::new();
+    streams.insert(
+        (gvk, Some("default".to_string())),
+        vec![Ok(deployment_event("present-deploy", None))],
+    );
+    let driver = Box::new(FakeWatchDriver::new(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let result = plugin.wait_all(Duration::from_millis(50), targets).await;
+    match result {
+        Err(Error::Timeout { pending, .. }) => {
+            assert_eq!(pending.len(), 1);
+            assert!(pending.iter().any(|p| {
+                p.target
+                    .selectors
+                    .iter()
+                    .any(|s| matches!(s, model::ObjectSelector::Name(n) if n == "missing-deploy"))
+            }));
+        }
+        other => panic!("expected Timeout error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn orchestration_timeout_when_condition_unsatisfied() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: not-ready-wait
+spec:
+  timeout: 50ms
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: my-deploy
+            namespace: default
+        waitFor:
+          - statusCondition: Ready
+"#,
+    );
+
+    let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let mut streams = HashMap::new();
+    streams.insert(
+        (gvk, Some("default".to_string())),
+        vec![Ok(deployment_event("my-deploy", Some(false)))],
+    );
+    let driver = Box::new(FakeWatchDriver::new(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let result = plugin.wait_all(Duration::from_millis(50), targets).await;
+    match result {
+        Err(Error::Timeout { pending, .. }) => {
+            assert_eq!(pending.len(), 1);
+            assert!(pending[0].last_state.is_some());
+        }
+        other => panic!("expected Timeout error, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn orchestration_propagates_api_error() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: error-wait
+spec:
+  timeout: 5s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: my-deploy
+            namespace: default
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let mut streams = HashMap::new();
+    streams.insert(
+        (gvk.clone(), Some("default".to_string())),
+        vec![Err(Error::Discovery {
+            gvk: gvk.clone(),
+            backtrace: Backtrace::new(),
+        })],
+    );
+    let driver = Box::new(FakeWatchDriver::new(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let result = plugin.wait_all(Duration::from_secs(5), targets).await;
+    assert!(matches!(result, Err(Error::Discovery { .. })));
+}
+
+fn kube_object_from_wait(yaml: &str) -> KubeObject {
+    let raw_object: DynamicObject = serde_yaml::from_str(yaml).expect("valid wait manifest");
+    KubeObject {
+        gvk: crd::gvk().clone(),
+        raw_object,
+        source_document_name: "test.yaml".to_string(),
+    }
+}
+
+#[tokio::test]
+async fn orchestration_apply_path_waits_for_all_targets() {
+    let manifest = kube_object_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: apply-path-wait
+spec:
+  timeout: 5s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: first-deploy
+            namespace: default
+        waitFor:
+          - presence: present
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: second-deploy
+            namespace: default
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let mut streams = HashMap::new();
+    streams.insert(
+        (gvk, Some("default".to_string())),
+        vec![
+            Ok(deployment_event("first-deploy", None)),
+            Ok(deployment_event("second-deploy", None)),
+        ],
+    );
+    let driver = Box::new(FakeWatchDriver::new(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let result = plugin.apply(manifest, ResolvedPath(vec![])).await;
+    assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+}
+
+fn configmap_event(name: &str) -> kube::runtime::watcher::Event<DynamicObject> {
+    let gvk = GroupVersionKind::gvk("", "v1", "ConfigMap");
+    kube::runtime::watcher::Event::Apply(object_with_name(&gvk, name))
+}
+
+#[tokio::test]
+async fn orchestration_multiple_groups_concurrently() {
+    let deployment_gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let configmap_gvk = GroupVersionKind::gvk("", "v1", "ConfigMap");
+
+    let targets = vec![
+        WaitTarget {
+            gvk: deployment_gvk.clone(),
+            selectors: vec![
+                model::ObjectSelector::Namespace("default".to_string()),
+                model::ObjectSelector::Name("deploy-a".to_string()),
+            ],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+        WaitTarget {
+            gvk: configmap_gvk.clone(),
+            selectors: vec![
+                model::ObjectSelector::Namespace("default".to_string()),
+                model::ObjectSelector::Name("cm-a".to_string()),
+            ],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+    ];
+
+    let mut streams = HashMap::new();
+    streams.insert(
+        (deployment_gvk.clone(), Some("default".to_string())),
+        vec![Ok(deployment_event("deploy-a", None))],
+    );
+    streams.insert(
+        (configmap_gvk.clone(), Some("default".to_string())),
+        vec![Ok(configmap_event("cm-a"))],
+    );
+
+    let driver = Box::new(FakeWatchDriver::new(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let result = plugin.wait_all(Duration::from_secs(5), targets).await;
+    assert!(result.is_ok(), "unexpected error: {:?}", result.err());
+}
+
+#[tokio::test]
+async fn orchestration_fail_fast_across_groups() {
+    let deployment_gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let configmap_gvk = GroupVersionKind::gvk("", "v1", "ConfigMap");
+
+    let targets = vec![
+        WaitTarget {
+            gvk: deployment_gvk.clone(),
+            selectors: vec![
+                model::ObjectSelector::Namespace("default".to_string()),
+                model::ObjectSelector::Name("deploy-a".to_string()),
+            ],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+        WaitTarget {
+            gvk: configmap_gvk.clone(),
+            selectors: vec![
+                model::ObjectSelector::Namespace("default".to_string()),
+                model::ObjectSelector::Name("cm-a".to_string()),
+            ],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+    ];
+
+    let mut streams = HashMap::new();
+    streams.insert(
+        (deployment_gvk.clone(), Some("default".to_string())),
+        vec![Ok(deployment_event("deploy-a", None))],
+    );
+    streams.insert(
+        (configmap_gvk.clone(), Some("default".to_string())),
+        vec![Err(Error::Discovery {
+            gvk: configmap_gvk.clone(),
+            backtrace: Backtrace::new(),
+        })],
+    );
+
+    let driver = Box::new(FakeWatchDriver::new(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let start = std::time::Instant::now();
+    let result = plugin.wait_all(Duration::from_secs(5), targets).await;
+    let elapsed = start.elapsed();
+
+    assert!(matches!(result, Err(Error::Discovery { .. })));
+    assert!(
+        elapsed < Duration::from_millis(500),
+        "expected fail-fast, but took {elapsed:?}"
+    );
+}
+
+#[tokio::test]
+async fn orchestration_stream_closed_returns_stream_closed() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: closed-stream-wait
+spec:
+  timeout: 5s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: my-deploy
+            namespace: default
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
+    let mut streams = HashMap::new();
+    // Stream closes immediately without emitting any events.
+    streams.insert((gvk, Some("default".to_string())), vec![]);
+    let driver = Box::new(FakeWatchDriver::new_closing(streams));
+    let history = History::new();
+    let plugin = WaitPlugin::new_with_driver(&history, driver);
+
+    let result = plugin.wait_all(Duration::from_secs(5), targets).await;
+    match result {
+        Err(Error::StreamClosed { pending, .. }) => {
+            assert_eq!(pending.len(), 1);
+            assert!(pending.iter().any(|p| {
+                p.target
+                    .selectors
+                    .iter()
+                    .any(|s| matches!(s, model::ObjectSelector::Name(n) if n == "my-deploy"))
+            }));
+        }
+        other => panic!("expected StreamClosed error, got {other:?}"),
+    }
+}
+
+#[test]
+fn group_watcher_config_single_name_emits_equality_field_selector() {
+    let targets = vec![WaitTarget {
+        gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
+        selectors: vec![model::ObjectSelector::Name("my-deploy".to_string())],
+        conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+    }];
+    let config = build_group_watcher_config(&targets);
+    assert_eq!(
+        config.field_selector,
+        Some("metadata.name=my-deploy".to_string())
+    );
+    assert_eq!(config.label_selector, None);
+}
+
+#[test]
+fn group_watcher_config_multiple_names_omits_field_selector() {
+    let targets = vec![
+        WaitTarget {
+            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            selectors: vec![model::ObjectSelector::Name("deploy-a".to_string())],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+        WaitTarget {
+            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            selectors: vec![model::ObjectSelector::Name("deploy-b".to_string())],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+    ];
+    let config = build_group_watcher_config(&targets);
+    assert_eq!(config.field_selector, None);
+    assert_eq!(config.label_selector, None);
+}
+
+#[test]
+fn group_watcher_config_mixed_name_and_unnamed_omits_field_selector() {
+    let targets = vec![
+        WaitTarget {
+            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            selectors: vec![model::ObjectSelector::Name("deploy-a".to_string())],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+        WaitTarget {
+            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            selectors: vec![model::ObjectSelector::Labels(HashMap::from([(
+                "app".to_string(),
+                "my-app".to_string(),
+            )]))],
+            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        },
+    ];
+    let config = build_group_watcher_config(&targets);
+    assert_eq!(config.field_selector, None);
+    assert_eq!(config.label_selector, Some("app=my-app".to_string()));
 }

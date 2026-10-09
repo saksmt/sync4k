@@ -6,6 +6,7 @@ use crate::plugins::manifest::ManifestPlugin;
 use async_trait::async_trait;
 use backtrace::Backtrace;
 use futures::{Stream, TryStreamExt};
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
 use kube::api::DynamicObject;
 use kube::core::dynamic::ParseDynamicObjectError;
 use kube::runtime::WatchStreamExt;
@@ -13,6 +14,8 @@ use snafu::IntoError;
 use snafu::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
 
 pub mod crd;
 pub(crate) mod model;
@@ -49,18 +52,38 @@ pub enum Error {
         source: Box<kube::runtime::watcher::Error>,
         backtrace: Backtrace,
     },
-    #[snafu(display("Wait orchestration is not implemented: {details}"))]
-    NotYetImplemented {
-        details: String,
+    #[snafu(display("Wait timed out after {timeout:?}; {pending_count} target(s) still pending"))]
+    Timeout {
+        timeout: Duration,
+        pending_count: usize,
+        pending: Vec<PendingTarget>,
+        backtrace: Backtrace,
+    },
+    #[snafu(display("Watcher stream closed before all targets were satisfied"))]
+    StreamClosed {
+        pending: Vec<PendingTarget>,
+        backtrace: Backtrace,
+    },
+    #[snafu(display("Internal wait plugin error: {message}"))]
+    Internal {
+        message: String,
         backtrace: Backtrace,
     },
 }
 
-#[derive(Clone)]
+/// A wait target that has not yet been satisfied, together with the most
+/// recent object state observed for it (if any).
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct PendingTarget {
+    pub(crate) target: model::WaitTarget,
+    pub last_state: Option<DynamicObject>,
+    pub(crate) matching_objects: HashSet<String>,
+}
+
 #[allow(dead_code)]
 pub struct WaitPlugin<'a> {
-    kube: kube::Client,
-    discovery: &'a ApiDefinitions,
+    driver: Box<dyn WatchDriver + 'a>,
     history: &'a History,
 }
 
@@ -77,13 +100,22 @@ impl ManifestPlugin for WaitPlugin<'_> {
             return Ok(Vec::default());
         }
 
-        let wait_cr = manifest
-            .raw_object
-            .try_parse::<crd::Wait>()
+        // `Timeout` deserializes via `try_from = "&str"`, which
+        // `serde_json::from_value` cannot satisfy for owned strings. Parse from
+        // a JSON string so the deserializer can borrow the timeout value.
+        let raw_json = serde_json::to_string(&manifest.raw_object)
+            .map_err(ParseDynamicObjectError::from)
             .context(error::Parse {
-                source_document_name: manifest.source_document_name,
+                source_document_name: manifest.source_document_name.clone(),
+            })?;
+        let wait_cr = serde_json::from_str::<crd::Wait>(&raw_json)
+            .map_err(ParseDynamicObjectError::from)
+            .context(error::Parse {
+                source_document_name: manifest.source_document_name.clone(),
             })?
             .spec;
+
+        let timeout: Duration = wait_cr.timeout.into();
 
         let targets: Vec<_> = wait_cr
             .objects
@@ -95,17 +127,17 @@ impl ManifestPlugin for WaitPlugin<'_> {
             .flatten()
             .collect();
 
-        let (_metadata_based, _complex): (Vec<_>, Vec<_>) =
-            targets.iter().partition(|target| target.is_metadata_only());
+        self.wait_all(timeout, targets).await?;
+        Ok(Vec::default())
+    }
+}
 
-        // Phase 4 materializes PackageReference targets; Phase 5 will
-        // orchestrate the global timeout and watcher lifecycle. Returning an
-        // explicit error keeps production code from panicking while tests
-        // exercise the materialization and watcher helper functions below.
-        error::NotYetImplemented {
-            details: "Wait plugin target orchestration not yet implemented".to_string(),
+impl<'a> WaitPlugin<'a> {
+    pub fn new(kube: kube::Client, discovery: &'a ApiDefinitions, history: &'a History) -> Self {
+        Self {
+            driver: Box::new(KubeWatchDriver { kube, discovery }),
+            history,
         }
-        .fail()
     }
 }
 
@@ -113,92 +145,132 @@ impl ManifestPlugin for WaitPlugin<'_> {
 impl<'a> WaitPlugin<'a> {
     pub(crate) fn new_for_test(
         history: &'a History,
-        discovery: &'a ApiDefinitions,
+        _discovery: &'a ApiDefinitions,
     ) -> WaitPlugin<'a> {
-        // `kube::Client::try_from` needs a Tokio reactor context. Create a
-        // dedicated runtime, build the client inside it, and leak the runtime
-        // so the client's internal tower buffer remains valid for the plugin
-        // lifetime. This is only used in unit tests.
-        let runtime: &'static tokio::runtime::Runtime =
-            Box::leak(Box::new(tokio::runtime::Runtime::new().unwrap()));
-        let config = kube::Config::new("http://localhost:1".parse().unwrap());
-        let kube = runtime.block_on(async { kube::Client::try_from(config).unwrap() });
-        WaitPlugin {
-            kube,
-            discovery,
-            history,
-        }
+        Self::new_with_driver(history, Box::new(NoOpWatchDriver))
+    }
+
+    pub(crate) fn new_with_driver(
+        history: &'a History,
+        driver: Box<dyn WatchDriver + 'a>,
+    ) -> WaitPlugin<'a> {
+        WaitPlugin { driver, history }
     }
 }
 
+#[allow(dead_code)]
 impl WaitPlugin<'_> {
-    /// Build a watcher stream for a single resolved `WaitTarget`.
-    ///
-    /// The stream emits `watcher::Event<DynamicObject>` so that callers can
-    /// evaluate conditions against both metadata-only and full-object targets
-    /// using the same representation. For metadata-only targets the data field
-    /// of the dynamic object is empty, which is sufficient for presence/absence
-    /// checks.
-    #[allow(dead_code)]
-    pub(crate) async fn watch_target(
+    /// Wait until every resolved target satisfies its conditions, running one
+    /// watcher per `(GVK, namespace)` group concurrently under a single
+    /// timeout.
+    pub(crate) async fn wait_all(
         &self,
-        target: &model::WaitTarget,
-    ) -> Result<
-        Pin<
-            Box<
-                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
-                    + Send,
-            >,
-        >,
-        Error,
-    > {
-        let (api_resource, scope) =
-            self.discovery
-                .resolve_gvk(&target.gvk)
-                .await
-                .ok_or_else(|| {
-                    error::Discovery {
-                        gvk: target.gvk.clone(),
+        timeout: Duration,
+        targets: Vec<model::WaitTarget>,
+    ) -> Result<(), Error> {
+        let groups = group_targets(&targets);
+        let pending: Arc<tokio::sync::Mutex<HashMap<GroupKey, Vec<PendingTarget>>>> =
+            Arc::new(tokio::sync::Mutex::new(
+                groups
+                    .into_iter()
+                    .map(|(key, group_targets)| {
+                        (
+                            key,
+                            group_targets
+                                .into_iter()
+                                .map(|target| PendingTarget {
+                                    target,
+                                    last_state: None,
+                                    matching_objects: HashSet::new(),
+                                })
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+            ));
+
+        let driver = &*self.driver;
+        let tasks: Vec<_> = {
+            let guard = pending.lock().await;
+            guard
+                .keys()
+                .cloned()
+                .map(|key| {
+                    let pending = Arc::clone(&pending);
+                    async move {
+                        let group_targets = {
+                            let guard = pending.lock().await;
+                            guard
+                                .get(&key)
+                                .ok_or_else(|| {
+                                    error::Internal {
+                                        message: format!("wait group for {key:?} not found"),
+                                    }
+                                    .build()
+                                })?
+                                .iter()
+                                .map(|p| p.target.clone())
+                                .collect::<Vec<_>>()
+                        };
+
+                        let mut stream = driver
+                            .watch_group(&key.gvk, key.namespace.as_deref(), &group_targets)
+                            .await?;
+
+                        loop {
+                            match stream.try_next().await? {
+                                Some(event) => {
+                                    let mut guard = pending.lock().await;
+                                    let group = guard.get_mut(&key).ok_or_else(|| {
+                                        error::Internal {
+                                            message: format!(
+                                                "wait group for {key:?} disappeared during watch"
+                                            ),
+                                        }
+                                        .build()
+                                    })?;
+                                    update_group(group, Some(&event));
+                                    if group.is_empty() {
+                                        guard.remove(&key);
+                                        return Ok(());
+                                    }
+                                }
+                                None => {
+                                    let guard = pending.lock().await;
+                                    let group = guard.get(&key).ok_or_else(|| {
+                                        error::Internal {
+                                            message: format!(
+                                                "wait group for {key:?} disappeared during watch"
+                                            ),
+                                        }
+                                        .build()
+                                    })?;
+                                    let pending_targets = group.clone();
+                                    return error::StreamClosed {
+                                        pending: pending_targets,
+                                    }
+                                    .fail();
+                                }
+                            }
+                        }
                     }
-                    .build()
-                })?;
-
-        // The watcher is scoped to a single namespace, so only the first
-        // namespace selector is honoured. Multiple namespace selectors on the
-        // same target are ambiguous and are not validated here.
-        let namespace = target.selectors.iter().find_map(|selector| match selector {
-            model::ObjectSelector::Namespace(ns) => Some(ns.as_str()),
-            _ => None,
-        });
-
-        let api = build_dynamic_api(self.kube.clone(), &api_resource, scope, namespace);
-        let config = build_watcher_config(&target.selectors);
-
-        let annotation_filters = extract_annotation_filters(&target.selectors);
-
-        let stream: Pin<
-            Box<
-                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
-                    + Send,
-            >,
-        > = if target.is_metadata_only() {
-            Box::pin(
-                kube::runtime::metadata_watcher(api, config)
-                    .default_backoff()
-                    .map_ok(map_metadata_event)
-                    .map_err(|source| error::Watcher.into_error(Box::new(source))),
-            )
-        } else {
-            Box::pin(
-                kube::runtime::watcher(api, config)
-                    .default_backoff()
-                    .map_err(|source| error::Watcher.into_error(Box::new(source))),
-            )
+                })
+                .collect()
         };
 
-        Ok(Box::pin(stream.try_filter(move |event| {
-            futures::future::ready(event_matches_annotations(event, &annotation_filters))
-        })))
+        match tokio::time::timeout(timeout, futures::future::try_join_all(tasks)).await {
+            Ok(Ok(_)) => Ok(()),
+            Ok(Err(e)) => Err(e),
+            Err(_) => {
+                let remaining: Vec<_> = pending.lock().await.values().flatten().cloned().collect();
+                error::Timeout {
+                    timeout,
+                    pending_count: remaining.len(),
+                    pending: remaining,
+                }
+                .fail()
+            }
+        }
     }
 
     /// Materialize a `PackageReference` target into concrete `WaitTarget`
@@ -239,6 +311,292 @@ impl WaitPlugin<'_> {
         }
 
         Ok(matched)
+    }
+}
+
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+struct GroupKey {
+    gvk: kube::api::GroupVersionKind,
+    namespace: Option<String>,
+}
+
+fn group_key(target: &model::WaitTarget) -> GroupKey {
+    let namespace = target.selectors.iter().find_map(|selector| match selector {
+        model::ObjectSelector::Namespace(ns) => Some(ns.clone()),
+        _ => None,
+    });
+    GroupKey {
+        gvk: target.gvk.clone(),
+        namespace,
+    }
+}
+
+fn group_targets(targets: &[model::WaitTarget]) -> HashMap<GroupKey, Vec<model::WaitTarget>> {
+    let mut groups: HashMap<GroupKey, Vec<model::WaitTarget>> = HashMap::new();
+    for target in targets {
+        groups
+            .entry(group_key(target))
+            .or_default()
+            .push(target.clone());
+    }
+    groups
+}
+
+fn update_group(
+    group: &mut Vec<PendingTarget>,
+    event: Option<&kube::runtime::watcher::Event<DynamicObject>>,
+) {
+    let Some(event) = event else {
+        return;
+    };
+
+    let (obj, exists) = match event {
+        kube::runtime::watcher::Event::Apply(obj)
+        | kube::runtime::watcher::Event::InitApply(obj) => (Some(obj), true),
+        kube::runtime::watcher::Event::Delete(obj) => (Some(obj), false),
+        kube::runtime::watcher::Event::Init | kube::runtime::watcher::Event::InitDone => return,
+    };
+
+    let Some(obj) = obj else {
+        return;
+    };
+    let name = obj.metadata.name.as_deref().unwrap_or("");
+
+    let mut i = 0;
+    while i < group.len() {
+        if target_matches_object(&group[i].target, obj) {
+            if exists {
+                group[i].matching_objects.insert(name.to_string());
+                group[i].last_state = Some(obj.clone());
+                if group[i].target.evaluate(Some(obj)) == model::EvaluationResult::Success {
+                    group.remove(i);
+                    continue;
+                }
+            } else {
+                // Track matching object names so that `Absent` conditions are
+                // only satisfied when no matching object remains.
+                let had_any = !group[i].matching_objects.is_empty();
+                group[i].matching_objects.remove(name);
+                if had_any && group[i].matching_objects.is_empty() {
+                    group[i].last_state = None;
+                    if group[i].target.evaluate(None) == model::EvaluationResult::Success {
+                        group.remove(i);
+                        continue;
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+}
+
+fn target_matches_object(target: &model::WaitTarget, obj: &DynamicObject) -> bool {
+    target.selectors.iter().all(|selector| match selector {
+        model::ObjectSelector::Name(name) => obj.metadata.name.as_deref() == Some(name.as_str()),
+        model::ObjectSelector::Namespace(ns) => {
+            obj.metadata.namespace.as_deref() == Some(ns.as_str())
+        }
+        model::ObjectSelector::Labels(labels) => labels.iter().all(|(k, v)| {
+            obj.metadata
+                .labels
+                .as_ref()
+                .map(|l| l.get(k) == Some(v))
+                .unwrap_or(false)
+        }),
+        model::ObjectSelector::LabelSelector(req) => label_selector_matches_object(req, obj),
+        model::ObjectSelector::Annotations(annotations) => annotations.iter().all(|(k, v)| {
+            obj.metadata
+                .annotations
+                .as_ref()
+                .map(|a| a.get(k) == Some(v))
+                .unwrap_or(false)
+        }),
+    })
+}
+
+fn label_selector_matches_object(req: &LabelSelectorRequirement, obj: &DynamicObject) -> bool {
+    let labels = obj.metadata.labels.as_ref();
+    let values = req.values.as_deref().unwrap_or_default();
+    match req.operator.as_str() {
+        "In" => values
+            .iter()
+            .any(|v| labels.map(|l| l.get(&req.key) == Some(v)).unwrap_or(false)),
+        "NotIn" => labels
+            .map(|l| l.get(&req.key).map(|v| !values.contains(v)).unwrap_or(true))
+            .unwrap_or(true),
+        "Exists" => labels.map(|l| l.contains_key(&req.key)).unwrap_or(false),
+        "DoesNotExist" => labels.map(|l| !l.contains_key(&req.key)).unwrap_or(true),
+        _ => false,
+    }
+}
+
+#[async_trait]
+pub(crate) trait WatchDriver: Send + Sync {
+    async fn watch_group(
+        &self,
+        gvk: &kube::api::GroupVersionKind,
+        namespace: Option<&str>,
+        targets: &[model::WaitTarget],
+    ) -> Result<
+        Pin<
+            Box<
+                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
+                    + Send,
+            >,
+        >,
+        Error,
+    >;
+}
+
+struct KubeWatchDriver<'a> {
+    kube: kube::Client,
+    discovery: &'a ApiDefinitions,
+}
+
+#[async_trait]
+impl<'a> WatchDriver for KubeWatchDriver<'a> {
+    async fn watch_group(
+        &self,
+        gvk: &kube::api::GroupVersionKind,
+        namespace: Option<&str>,
+        targets: &[model::WaitTarget],
+    ) -> Result<
+        Pin<
+            Box<
+                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
+                    + Send,
+            >,
+        >,
+        Error,
+    > {
+        let (api_resource, scope) = self
+            .discovery
+            .resolve_gvk(gvk)
+            .await
+            .ok_or_else(|| error::Discovery { gvk: gvk.clone() }.build())?;
+
+        let api = build_dynamic_api(self.kube.clone(), &api_resource, scope, namespace);
+        let config = build_group_watcher_config(targets);
+
+        let metadata_only = targets.iter().all(|t| t.is_metadata_only());
+
+        let stream: Pin<
+            Box<
+                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
+                    + Send,
+            >,
+        > = if metadata_only {
+            Box::pin(
+                kube::runtime::metadata_watcher(api, config)
+                    .default_backoff()
+                    .map_ok(map_metadata_event)
+                    .map_err(|source| error::Watcher.into_error(Box::new(source))),
+            )
+        } else {
+            Box::pin(
+                kube::runtime::watcher(api, config)
+                    .default_backoff()
+                    .map_err(|source| error::Watcher.into_error(Box::new(source))),
+            )
+        };
+
+        Ok(stream)
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct NoOpWatchDriver;
+
+#[cfg(test)]
+#[async_trait]
+impl WatchDriver for NoOpWatchDriver {
+    async fn watch_group(
+        &self,
+        _gvk: &kube::api::GroupVersionKind,
+        _namespace: Option<&str>,
+        _targets: &[model::WaitTarget],
+    ) -> Result<
+        Pin<
+            Box<
+                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
+                    + Send,
+            >,
+        >,
+        Error,
+    > {
+        Ok(Box::pin(futures::stream::pending()))
+    }
+}
+
+#[cfg(test)]
+type FakeStreamMap = HashMap<
+    (kube::api::GroupVersionKind, Option<String>),
+    Vec<Result<kube::runtime::watcher::Event<DynamicObject>, Error>>,
+>;
+
+#[cfg(test)]
+pub(crate) struct FakeWatchDriver {
+    streams: std::sync::Mutex<FakeStreamMap>,
+    close_after_events: bool,
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+impl FakeWatchDriver {
+    pub(crate) fn new(streams: FakeStreamMap) -> Self {
+        Self {
+            streams: std::sync::Mutex::new(streams),
+            close_after_events: false,
+        }
+    }
+
+    /// Create a driver whose streams terminate after emitting their configured
+    /// events instead of pending forever. This is useful for testing stream
+    /// closure handling.
+    pub(crate) fn new_closing(streams: FakeStreamMap) -> Self {
+        Self {
+            streams: std::sync::Mutex::new(streams),
+            close_after_events: true,
+        }
+    }
+}
+
+#[cfg(test)]
+#[async_trait]
+impl WatchDriver for FakeWatchDriver {
+    async fn watch_group(
+        &self,
+        gvk: &kube::api::GroupVersionKind,
+        namespace: Option<&str>,
+        _targets: &[model::WaitTarget],
+    ) -> Result<
+        Pin<
+            Box<
+                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
+                    + Send,
+            >,
+        >,
+        Error,
+    > {
+        use futures::StreamExt;
+        let key = (gvk.clone(), namespace.map(String::from));
+        let events = self
+            .streams
+            .lock()
+            .unwrap()
+            .remove(&key)
+            .unwrap_or_default();
+        let stream: Pin<
+            Box<
+                dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>>
+                    + Send,
+            >,
+        > = if self.close_after_events {
+            Box::pin(futures::stream::iter(events))
+        } else {
+            Box::pin(futures::stream::iter(events).chain(futures::stream::pending()))
+        };
+        Ok(stream)
     }
 }
 
@@ -413,6 +771,9 @@ fn build_dynamic_api(
     }
 }
 
+// Per-target watcher configuration helpers. These are retained for Phase 6
+// (individual-target watchers / annotation filtering) and are currently
+// exercised by unit tests even though group watchers use `build_group_watcher_config`.
 #[allow(dead_code)]
 pub(crate) fn build_watcher_config(
     selectors: &[model::ObjectSelector],
@@ -469,6 +830,71 @@ pub(crate) fn build_watcher_config(
 }
 
 #[allow(dead_code)]
+pub(crate) fn build_group_watcher_config(
+    targets: &[model::WaitTarget],
+) -> kube::runtime::watcher::Config {
+    let mut config = kube::runtime::watcher::Config::default();
+    let mut label_parts = Vec::new();
+    let mut names = Vec::new();
+    let mut targets_with_name = 0;
+
+    for target in targets {
+        let mut has_name = false;
+        for selector in &target.selectors {
+            match selector {
+                model::ObjectSelector::Name(name) => {
+                    names.push(name.clone());
+                    has_name = true;
+                }
+                model::ObjectSelector::Namespace(_) => {
+                    // Namespace scope is handled when building the API, not via
+                    // field or label selectors.
+                }
+                model::ObjectSelector::Labels(labels) => {
+                    let part = labels
+                        .iter()
+                        .map(|(key, value)| format!("{key}={value}"))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    if !part.is_empty() {
+                        label_parts.push(part);
+                    }
+                }
+                model::ObjectSelector::LabelSelector(req) => {
+                    if let Some(part) = convert_label_selector_requirement(req) {
+                        label_parts.push(part);
+                    }
+                }
+                model::ObjectSelector::Annotations(_) => {
+                    // Annotations cannot be expressed as server-side label or
+                    // field selectors. They are filtered client-side in
+                    // `target_matches_object`.
+                }
+            }
+        }
+        if has_name {
+            targets_with_name += 1;
+        }
+    }
+
+    if !label_parts.is_empty() {
+        config = config.labels(&label_parts.join(","));
+    }
+
+    // Kubernetes field selectors only support equality and inequality on
+    // `metadata.name`. Emit a server-side name filter only when every target in
+    // the group watches the exact same single name; otherwise filter names
+    // client-side in the group task loop.
+    let all_have_name = targets_with_name == targets.len();
+    let all_same_name = names.windows(2).all(|window| window[0] == window[1]);
+    if all_have_name && !names.is_empty() && all_same_name {
+        config = config.fields(&format!("metadata.name={}", names[0]));
+    }
+
+    config
+}
+
+#[allow(dead_code)]
 fn convert_label_selector_requirement(
     req: &k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement,
 ) -> Option<String> {
@@ -497,6 +923,8 @@ fn convert_label_selector_requirement(
     }
 }
 
+// Annotation filtering helpers. These are retained for Phase 6 client-side
+// annotation filtering and are currently exercised by unit tests.
 #[allow(dead_code)]
 fn extract_annotation_filters(selectors: &[model::ObjectSelector]) -> HashMap<String, String> {
     selectors
