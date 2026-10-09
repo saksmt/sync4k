@@ -21,173 +21,53 @@ spec:
           spec:
             properties:
               objects:
+                description: |-
+                  Wrapper around `Vec<WaitObjectSpec>` so that externally-tagged enum variants
+                  are serialized as YAML singleton maps (`resource: ...`, `packageReference: ...`).
                 items:
                   oneOf:
                   - required:
-                    - byGVK
+                    - resource
                   - required:
-                    - byReference
+                    - packageReference
                   properties:
-                    byGVK:
+                    packageReference:
                       properties:
-                        ofType:
-                          properties:
-                            apiVersion:
-                              nullable: true
-                              type: string
-                            kind:
-                              type: string
-                          required:
-                          - kind
-                          type: object
-                        to:
-                          items:
-                            anyOf:
-                            - required:
-                              - state
-                            - required:
-                              - condition
-                            - required:
-                              - match_json_path
-                            properties:
-                              condition:
-                                anyOf:
-                                - type: string
-                                - items:
-                                    properties:
-                                      for:
-                                        properties:
-                                          apiVersion:
-                                            nullable: true
-                                            type: string
-                                          kind:
-                                            type: string
-                                        required:
-                                        - kind
-                                        type: object
-                                      value:
-                                        type: string
-                                    required:
-                                    - for
-                                    - value
-                                    type: object
-                                  type: array
-                                description: Await status.conditions to have an entry with type matching specified one
-                              match_json_path:
-                                type: string
-                              state:
-                                enum:
-                                - Present
-                                - Absent
-                                type: string
-                            type: object
-                          type: array
-                        with:
-                          items:
-                            anyOf:
-                            - required:
-                              - labels
-                            - required:
-                              - labelsMatching
-                            - required:
-                              - annotations
-                            - required:
-                              - apiVersion
-                              - kind
-                            - required:
-                              - kind
-                            - required:
-                              - apiVersion
-                            - required:
-                              - apiVersion
-                              - kind
-                              - name
-                            - required:
-                              - apiVersion
-                              - kind
-                              - name
-                              - namespace
-                            - required:
-                              - namespace
-                            properties:
-                              annotations:
-                                additionalProperties:
-                                  type: string
-                                type: object
-                              apiVersion:
-                                type: string
-                              kind:
-                                type: string
-                              labels:
-                                additionalProperties:
-                                  type: string
-                                type: object
-                              labelsMatching:
-                                description: A label selector requirement is a selector that contains values, a key, and an operator that relates the key and values.
-                                properties:
-                                  key:
-                                    description: key is the label key that the selector applies to.
-                                    type: string
-                                  operator:
-                                    description: operator represents a key's relationship to a set of values. Valid operators are In, NotIn, Exists and DoesNotExist.
-                                    type: string
-                                  values:
-                                    description: values is an array of string values. If the operator is In or NotIn, the values array must be non-empty. If the operator is Exists or DoesNotExist, the values array must be empty. This array is replaced during a strategic merge patch.
-                                    items:
-                                      type: string
-                                    type: array
-                                required:
-                                - key
-                                - operator
-                                type: object
-                              name:
-                                type: string
-                              namespace:
-                                type: string
-                            type: object
-                          type: array
-                      required:
-                      - ofType
-                      - to
-                      - with
-                      type: object
-                    byReference:
-                      properties:
-                        from:
+                        source:
                           anyOf:
                           - description: |-
                               Reference to a file or package relative to the current file being applied
                               Absolute paths are not allowed
                             type: string
                           - required:
-                            - pkg
+                            - package
                           properties:
-                            manifest_filters:
+                            manifestFilters:
                               description: only wait for objects in specified path if they match this filters
                               items:
                                 anyOf:
-                                - required:
-                                  - labels
-                                - required:
-                                  - labelsMatching
-                                - required:
-                                  - annotations
-                                - required:
-                                  - apiVersion
-                                  - kind
-                                - required:
-                                  - kind
-                                - required:
-                                  - apiVersion
-                                - required:
-                                  - apiVersion
-                                  - kind
-                                  - name
                                 - required:
                                   - apiVersion
                                   - kind
                                   - name
                                   - namespace
+                                - required:
+                                  - apiVersion
+                                  - kind
+                                  - name
+                                - required:
+                                  - apiVersion
+                                  - kind
+                                - required:
+                                  - kind
+                                - required:
+                                  - apiVersion
+                                - required:
+                                  - labels
+                                - required:
+                                  - labelSelector
+                                - required:
+                                  - annotations
                                 - required:
                                   - namespace
                                 properties:
@@ -199,11 +79,7 @@ spec:
                                     type: string
                                   kind:
                                     type: string
-                                  labels:
-                                    additionalProperties:
-                                      type: string
-                                    type: object
-                                  labelsMatching:
+                                  labelSelector:
                                     description: A label selector requirement is a selector that contains values, a key, and an operator that relates the key and values.
                                     properties:
                                       key:
@@ -221,6 +97,10 @@ spec:
                                     - key
                                     - operator
                                     type: object
+                                  labels:
+                                    additionalProperties:
+                                      type: string
+                                    type: object
                                   name:
                                     type: string
                                   namespace:
@@ -228,36 +108,36 @@ spec:
                                 type: object
                               nullable: true
                               type: array
-                            match:
+                            matchBy:
                               minProperties: 1
                               nullable: true
                               properties:
-                                and:
+                                additionalFilters:
                                   description: additional filters to apply when waiting
                                   items:
                                     anyOf:
-                                    - required:
-                                      - labels
-                                    - required:
-                                      - labelsMatching
-                                    - required:
-                                      - annotations
-                                    - required:
-                                      - apiVersion
-                                      - kind
-                                    - required:
-                                      - kind
-                                    - required:
-                                      - apiVersion
-                                    - required:
-                                      - apiVersion
-                                      - kind
-                                      - name
                                     - required:
                                       - apiVersion
                                       - kind
                                       - name
                                       - namespace
+                                    - required:
+                                      - apiVersion
+                                      - kind
+                                      - name
+                                    - required:
+                                      - apiVersion
+                                      - kind
+                                    - required:
+                                      - kind
+                                    - required:
+                                      - apiVersion
+                                    - required:
+                                      - labels
+                                    - required:
+                                      - labelSelector
+                                    - required:
+                                      - annotations
                                     - required:
                                       - namespace
                                     properties:
@@ -269,11 +149,7 @@ spec:
                                         type: string
                                       kind:
                                         type: string
-                                      labels:
-                                        additionalProperties:
-                                          type: string
-                                        type: object
-                                      labelsMatching:
+                                      labelSelector:
                                         description: A label selector requirement is a selector that contains values, a key, and an operator that relates the key and values.
                                         properties:
                                           key:
@@ -290,6 +166,10 @@ spec:
                                         required:
                                         - key
                                         - operator
+                                        type: object
+                                      labels:
+                                        additionalProperties:
+                                          type: string
                                         type: object
                                       name:
                                         type: string
@@ -310,66 +190,209 @@ spec:
                                     type: string
                                   nullable: true
                                   type: array
-                                name:
+                                matchName:
                                   description: default true, unless overridden in plugin config
                                   nullable: true
                                   type: boolean
-                                namespace:
+                                matchNamespace:
                                   description: default true, unless overridden in plugin config
                                   nullable: true
                                   type: boolean
                               type: object
-                            pkg:
+                            package:
                               description: |-
                                 Reference to a file or package relative to the current file being applied
                                 Absolute paths are not allowed
                               type: string
                           type: object
-                        to:
+                        waitFor:
                           items:
-                            anyOf:
+                            oneOf:
                             - required:
-                              - state
+                              - presence
                             - required:
-                              - condition
+                              - statusCondition
                             - required:
-                              - match_json_path
+                              - jsonPath
                             properties:
-                              condition:
+                              jsonPath:
+                                properties:
+                                  expression:
+                                    type: string
+                                required:
+                                - expression
+                                type: object
+                              presence:
+                                enum:
+                                - present
+                                - absent
+                                type: string
+                              statusCondition:
                                 anyOf:
                                 - type: string
-                                - items:
-                                    properties:
-                                      for:
-                                        properties:
-                                          apiVersion:
-                                            nullable: true
-                                            type: string
-                                          kind:
-                                            type: string
-                                        required:
-                                        - kind
-                                        type: object
-                                      value:
-                                        type: string
-                                    required:
-                                    - for
-                                    - value
-                                    type: object
-                                  type: array
+                                - required:
+                                  - perResource
                                 description: Await status.conditions to have an entry with type matching specified one
-                              match_json_path:
-                                type: string
-                              state:
-                                enum:
-                                - Present
-                                - Absent
-                                type: string
+                                properties:
+                                  perResource:
+                                    items:
+                                      properties:
+                                        requiredValue:
+                                          type: string
+                                        resourceType:
+                                          properties:
+                                            apiVersion:
+                                              nullable: true
+                                              type: string
+                                            kind:
+                                              type: string
+                                          required:
+                                          - kind
+                                          type: object
+                                      required:
+                                      - requiredValue
+                                      - resourceType
+                                      type: object
+                                    type: array
+                                type: object
                             type: object
                           type: array
                       required:
-                      - from
-                      - to
+                      - source
+                      - waitFor
+                      type: object
+                    resource:
+                      properties:
+                        apiResource:
+                          properties:
+                            apiVersion:
+                              nullable: true
+                              type: string
+                            kind:
+                              type: string
+                          required:
+                          - kind
+                          type: object
+                        selectors:
+                          items:
+                            anyOf:
+                            - required:
+                              - apiVersion
+                              - kind
+                              - name
+                              - namespace
+                            - required:
+                              - apiVersion
+                              - kind
+                              - name
+                            - required:
+                              - apiVersion
+                              - kind
+                            - required:
+                              - kind
+                            - required:
+                              - apiVersion
+                            - required:
+                              - labels
+                            - required:
+                              - labelSelector
+                            - required:
+                              - annotations
+                            - required:
+                              - namespace
+                            properties:
+                              annotations:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                              apiVersion:
+                                type: string
+                              kind:
+                                type: string
+                              labelSelector:
+                                description: A label selector requirement is a selector that contains values, a key, and an operator that relates the key and values.
+                                properties:
+                                  key:
+                                    description: key is the label key that the selector applies to.
+                                    type: string
+                                  operator:
+                                    description: operator represents a key's relationship to a set of values. Valid operators are In, NotIn, Exists and DoesNotExist.
+                                    type: string
+                                  values:
+                                    description: values is an array of string values. If the operator is In or NotIn, the values array must be non-empty. If the operator is Exists or DoesNotExist, the values array must be empty. This array is replaced during a strategic merge patch.
+                                    items:
+                                      type: string
+                                    type: array
+                                required:
+                                - key
+                                - operator
+                                type: object
+                              labels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                              name:
+                                type: string
+                              namespace:
+                                type: string
+                            type: object
+                          type: array
+                        waitFor:
+                          items:
+                            oneOf:
+                            - required:
+                              - presence
+                            - required:
+                              - statusCondition
+                            - required:
+                              - jsonPath
+                            properties:
+                              jsonPath:
+                                properties:
+                                  expression:
+                                    type: string
+                                required:
+                                - expression
+                                type: object
+                              presence:
+                                enum:
+                                - present
+                                - absent
+                                type: string
+                              statusCondition:
+                                anyOf:
+                                - type: string
+                                - required:
+                                  - perResource
+                                description: Await status.conditions to have an entry with type matching specified one
+                                properties:
+                                  perResource:
+                                    items:
+                                      properties:
+                                        requiredValue:
+                                          type: string
+                                        resourceType:
+                                          properties:
+                                            apiVersion:
+                                              nullable: true
+                                              type: string
+                                            kind:
+                                              type: string
+                                          required:
+                                          - kind
+                                          type: object
+                                      required:
+                                      - requiredValue
+                                      - resourceType
+                                      type: object
+                                    type: array
+                                type: object
+                            type: object
+                          type: array
+                      required:
+                      - apiResource
+                      - selectors
+                      - waitFor
                       type: object
                   type: object
                 type: array

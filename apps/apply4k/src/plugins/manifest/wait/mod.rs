@@ -5,7 +5,6 @@ use crate::package_path::{RelativePath, ResolvedPath};
 use crate::plugins::manifest::ManifestPlugin;
 use async_trait::async_trait;
 use backtrace::Backtrace;
-use kube::api::GroupVersionKind;
 use kube::core::dynamic::ParseDynamicObjectError;
 use snafu::prelude::*;
 
@@ -55,8 +54,9 @@ impl<'a> ManifestPlugin for WaitPlugin<'a> {
             })?
             .spec;
 
-        let (metadata_based, complex): (Vec<_>, Vec<_>) = wait_cr
+        let (_metadata_based, _complex): (Vec<_>, Vec<_>) = wait_cr
             .objects
+            .0
             .iter()
             .partition(|it| metadata_is_enough(it));
 
@@ -68,14 +68,16 @@ impl<'a> ManifestPlugin for WaitPlugin<'a> {
 }
 
 fn metadata_is_enough(cr: &crd::WaitObjectSpec) -> bool {
-    fn only_state_matchers(matchers: &Vec<crd::StateMatcherSpec>) -> bool {
+    fn only_presence_matchers(matchers: &Vec<crd::WaitTarget>) -> bool {
         matchers
             .iter()
-            .all(|it| matches!(it, crd::StateMatcherSpec::State { .. }))
+            .all(|it| matches!(it, crd::WaitTarget::Presence(..)))
     }
     match cr {
-        crd::WaitObjectSpec::ByGVK { to, .. } => only_state_matchers(to),
-        crd::WaitObjectSpec::ByReference { to, .. } => only_state_matchers(to),
+        crd::WaitObjectSpec::Resource(resource) => only_presence_matchers(&resource.wait_for),
+        crd::WaitObjectSpec::PackageReference(reference) => {
+            only_presence_matchers(&reference.wait_for)
+        }
     }
 }
 
@@ -86,21 +88,21 @@ impl<'a> WaitPlugin<'a> {
         _this_manifest_path: &ResolvedPath,
         _target_manifest_file_path: &RelativePath,
         _take_from_original: &crd::WaitObjectMatchRefSpec,
-        _filter_manifests: &Option<Vec<crd::ObjectFilter>>,
-        _conditions: &Vec<crd::StateMatcherSpec>,
+        _filter_manifests: &Option<Vec<crd::ObjectSelector>>,
+        _conditions: &Vec<crd::WaitTarget>,
     ) -> Vec<MaterializedWaitOptions> {
         todo!()
     }
 }
 
 #[allow(dead_code)]
-fn manifest_matches(_manifest: &AppliedManifest, _filters: &Vec<crd::ObjectFilter>) -> bool {
+fn manifest_matches(_manifest: &AppliedManifest, _filters: &Vec<crd::ObjectSelector>) -> bool {
     todo!()
 }
 
 #[allow(dead_code)]
 struct MaterializedWaitOptions {
-    of_type: crd::GVK,
-    object_filter: Vec<crd::ObjectFilter>,
-    conditions: Vec<crd::StateMatcherSpec>,
+    api_resource: crd::GVK,
+    object_selector: Vec<crd::ObjectSelector>,
+    wait_for: Vec<crd::WaitTarget>,
 }

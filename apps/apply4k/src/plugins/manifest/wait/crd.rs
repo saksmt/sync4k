@@ -1,104 +1,130 @@
-use std::collections::HashMap;
-use kube::CustomResource;
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
-use crate::util::timeout::Timeout;
-use kube::CustomResourceExt;
 use crate::package_path::RelativePath;
+use crate::util::timeout::Timeout;
+use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
+use kube::CustomResource;
+use kube::CustomResourceExt;
+use schemars::JsonSchema;
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::collections::HashMap;
 
 pub fn gvk() -> &'static kube::api::GroupVersionKind {
     &GVK
 }
-static GVK: std::sync::LazyLock<kube::api::GroupVersionKind> = std::sync::LazyLock::new(|| kube::api::GroupVersionKind {
-    group: Wait::api_resource().group,
-    version: Wait::api_resource().version,
-    kind: Wait::api_resource().kind,
-});
+static GVK: std::sync::LazyLock<kube::api::GroupVersionKind> =
+    std::sync::LazyLock::new(|| kube::api::GroupVersionKind {
+        group: Wait::api_resource().group,
+        version: Wait::api_resource().version,
+        kind: Wait::api_resource().kind,
+    });
 
 #[derive(CustomResource, Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[kube(group = "client.sync4k", version = "v1", kind = "Wait")]
 #[serde(rename_all = "camelCase")]
 pub struct WaitSpec {
     pub timeout: Timeout,
-    pub objects: Vec<WaitObjectSpec>,
+    pub objects: WaitObjects,
+}
+
+/// Wrapper around `Vec<WaitObjectSpec>` so that externally-tagged enum variants
+/// are serialized as YAML singleton maps (`resource: ...`, `packageReference: ...`).
+#[derive(Clone, Debug, Default, JsonSchema)]
+#[schemars(transparent)]
+pub struct WaitObjects(pub Vec<WaitObjectSpec>);
+
+impl Serialize for WaitObjects {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde_yaml::with::singleton_map_recursive::serialize(&self.0, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for WaitObjects {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        serde_yaml::with::singleton_map_recursive::deserialize(deserializer).map(WaitObjects)
+    }
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum WaitObjectSpec {
-    #[serde(rename_all = "camelCase")]
-    ByGVK {
-        of_type: GVK,
-        r#with: Vec<ObjectFilter>,
-        #[serde(alias = "wait")]
-        to: Vec<StateMatcherSpec>
-    },
-    #[serde(rename_all = "camelCase")]
-    ByReference {
-        from: WaitObjectRefSpec,
-        #[serde(alias = "wait")]
-        to: Vec<StateMatcherSpec>
-    }
+    Resource(WaitResource),
+    PackageReference(WaitPackageReference),
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-#[serde(untagged)]
-pub enum StateMatcherSpec {
-    State {
-        #[serde(alias="be")]
-        state: ResourceState
-    },
-    /// Await status.conditions to have an entry with type matching specified one
-    StatusCondition {
-        #[serde(alias="become")]
-        condition: StatusConditionSpec
-    },
-    JSONPath {
-        #[serde(alias="match")]
-        match_json_path: String
-    }
+pub struct WaitResource {
+    pub api_resource: GVK,
+    pub selectors: Vec<ObjectSelector>,
+    pub wait_for: Vec<WaitTarget>,
 }
+
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+pub struct WaitPackageReference {
+    pub source: WaitObjectRefSpec,
+    pub wait_for: Vec<WaitTarget>,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitTarget {
+    Presence(ResourceState),
+    /// Await status.conditions to have an entry with type matching specified one
+    StatusCondition(StatusConditionSpec),
+    JsonPath(JsonPathSpec),
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
 #[serde(untagged)]
 pub enum StatusConditionSpec {
-    Simple(String),
-    Filtered(Vec<ByGVKStatusConditionSpec>)
+    Type(String),
+    PerResource {
+        per_resource: Vec<PerResourceStatusConditionSpec>,
+    },
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct ByGVKStatusConditionSpec {
-    r#for: GVK,
-    #[serde(alias = "a")]
-    value: String
+pub struct PerResourceStatusConditionSpec {
+    pub resource_type: GVK,
+    pub required_value: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct JsonPathSpec {
+    pub expression: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct GVK {
-    api_version: Option<String>,
-    kind: String
+    pub api_version: Option<String>,
+    pub kind: String,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
-enum ResourceState {
-    Present, Absent
+#[serde(rename_all = "lowercase")]
+#[schemars(rename_all = "lowercase")]
+pub enum ResourceState {
+    Present,
+    Absent,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
+#[serde(rename_all_fields = "camelCase")]
 #[serde(untagged)]
 pub enum WaitObjectRefSpec {
-    Ref(RelativePath),
+    Manifest(RelativePath),
     Configured {
-        pkg: RelativePath,
-        r#match: Option<WaitObjectMatchRefSpec>,
-        /// only wait for objects in specified path if they match this filters
-        manifest_filters: Option<Vec<ObjectFilter>>,
-    }
+        package: RelativePath,
+        match_by: Option<WaitObjectMatchRefSpec>,
+        /// only wait for objects in specified path if they match these filters
+        manifest_filters: Option<Vec<ObjectSelector>>,
+    },
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
@@ -106,62 +132,53 @@ pub enum WaitObjectRefSpec {
 #[schemars(extend("minProperties" = 1))]
 pub struct WaitObjectMatchRefSpec {
     /// default generated hash annotation, unless overridden in plugin config
-    annotations: Option<Vec<String>>,
+    pub annotations: Option<Vec<String>>,
     /// default [], unless overridden in plugin config
-    labels: Option<Vec<String>>,
+    pub labels: Option<Vec<String>>,
     /// default true, unless overridden in plugin config
-    name: Option<bool>,
+    pub match_name: Option<bool>,
     /// default true, unless overridden in plugin config
-    namespace: Option<bool>,
+    pub match_namespace: Option<bool>,
     /// additional filters to apply when waiting
-    and: Option<Vec<ObjectFilter>>
+    pub additional_filters: Option<Vec<ObjectSelector>>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(untagged)]
 #[serde(rename_all = "camelCase")]
-pub enum ObjectFilter {
-    #[serde(rename_all = "camelCase")]
-    Labels {
-        labels: HashMap<String, String>
-    },
-    #[serde(rename_all = "camelCase")]
-    LabelsMatching {
-        labels_matching: LabelSelectorRequirement
-    },
-    #[serde(rename_all = "camelCase")]
-    Annotations {
-        annotations: HashMap<String, String>
-    },
-    #[serde(rename_all = "camelCase")]
-    GVK {
-        api_version: String,
-        kind: String
-    },
-    #[serde(rename_all = "camelCase")]
-    Kind {
-        kind: String,
-    },
-    #[serde(rename_all = "camelCase")]
-    ApiVersion {
-        api_version: String,
-    },
-    #[serde(rename_all = "camelCase")]
-    SingleObject {
-        api_version: String,
-        kind: String,
-        name: String
-    },
-    #[serde(rename_all = "camelCase")]
-    SingleNamespacesObject {
+#[serde(rename_all_fields = "camelCase")]
+pub enum ObjectSelector {
+    ByNamespacedName {
         api_version: String,
         kind: String,
         name: String,
-        namespace: String
+        namespace: String,
     },
-    Namespace {
-        namespace: String
-    }
+    ByName {
+        api_version: String,
+        kind: String,
+        name: String,
+    },
+    GroupVersionKind {
+        api_version: String,
+        kind: String,
+    },
+    Kind {
+        kind: String,
+    },
+    ApiVersion {
+        api_version: String,
+    },
+    Labels {
+        labels: HashMap<String, String>,
+    },
+    LabelSelector {
+        label_selector: LabelSelectorRequirement,
+    },
+    Annotations {
+        annotations: HashMap<String, String>,
+    },
+    InNamespace {
+        namespace: String,
+    },
 }
-
-
