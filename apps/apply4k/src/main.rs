@@ -6,24 +6,24 @@
 extern crate core;
 
 mod api_definitions;
+mod apply_context;
+mod history;
+mod k8s;
 mod k8s_parse;
 mod package;
-mod plugins;
-mod k8s;
-mod history;
-mod util;
 mod package_path;
-mod apply_context;
+mod plugins;
+mod util;
 
 use crate::apply_context::{ApplyContext, BaseApplyContext};
-use plugins::{Configurable, ImmutableConfigurable};
-use crate::plugins::file::FilePlugin;
 use crate::history::{AppliedManifest, History};
-use crate::package_path::{ResolvedPath, ResolvedPathElement, PathBuilder};
-use anyhow::{anyhow, Context, Result};
+use crate::package_path::{PathBuilder, ResolvedPath, ResolvedPathElement};
+use crate::plugins::file::FilePlugin;
+use anyhow::{Context, Result, anyhow};
 use either::Either;
 use futures::{StreamExt, TryFutureExt, TryStreamExt};
 use itertools::Itertools;
+use plugins::{Configurable, ImmutableConfigurable};
 use std::any::Any;
 use std::collections::{LinkedList, VecDeque};
 use std::error::Error;
@@ -108,12 +108,11 @@ where
                 self.apply_file(&ctx, package.deref(), &meta, &group[0], path.clone())
                     .await?;
             } else {
-                let results = futures::future::join_all(
-                    group
-                        .iter()
-                        .map(|file| self.apply_file(&ctx, package.deref(), &meta, file, path.clone())),
-                )
-                .await;
+                let results =
+                    futures::future::join_all(group.iter().map(|file| {
+                        self.apply_file(&ctx, package.deref(), &meta, file, path.clone())
+                    }))
+                    .await;
 
                 let errors = results
                     .into_iter()
@@ -289,8 +288,14 @@ async fn main() -> Result<()> {
     println!();
 
     // 1 hour 7 minutes 2 seconds 3 microseconds 5 nanoseconds
-    println!("{}", Timeout::try_from("1h 2s3micro 7 minutes 5nanoseconds 60minutes")?);
-    println!("{}", Timeout::try_from("1h 2s3micro 7 minutes 5nanoseconds")?.to_iso8601());
+    println!(
+        "{}",
+        Timeout::try_from("1h 2s3micro 7 minutes 5nanoseconds 60minutes")?
+    );
+    println!(
+        "{}",
+        Timeout::try_from("1h 2s3micro 7 minutes 5nanoseconds")?.to_iso8601()
+    );
 
     Ok(())
 }
@@ -299,7 +304,10 @@ async fn run() -> Result<()> {
     let path = std::env::args().nth(1).unwrap();
     let content_handlers = (
         plugins::package::TarHandler {},
-        (plugins::package::ZipHandler {}, plugins::package::ZipHandler {}),
+        (
+            plugins::package::ZipHandler {},
+            plugins::package::ZipHandler {},
+        ),
     );
     let file_plugins = (
         (plugins::file::ExecutableFilePlugin::default()),
@@ -342,7 +350,9 @@ async fn run() -> Result<()> {
         manifest_plugin: manifest_plugins,
     };
     let pkg = FSPackage::from(PathBuf::from(path.clone()))?;
-    service.apply(&context, pkg.deref(), PathBuilder::new()).await?;
+    service
+        .apply(&context, pkg.deref(), PathBuilder::new())
+        .await?;
 
     Ok(())
 }

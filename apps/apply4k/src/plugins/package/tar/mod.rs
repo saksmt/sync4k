@@ -1,7 +1,7 @@
 use crate::package::handler::CanHandle;
 use crate::package::{Content, ContentBasedHandler, Package};
-use async_trait::async_trait;
 use crate::plugins::configurable::NoConfig;
+use async_trait::async_trait;
 
 #[derive(Clone)]
 pub struct TarHandler {}

@@ -5,7 +5,10 @@ use crate::package_path::{ResolvedPath, ResolvedPathElement};
 fn test_history() {
     let history = History::<()>::new_internal();
     let path1 = ResolvedPath(vec![ResolvedPathElement("a".to_string())]);
-    let path1_1 = ResolvedPath(vec![ResolvedPathElement("a".to_string()), ResolvedPathElement("b".to_string())]);
+    let path1_1 = ResolvedPath(vec![
+        ResolvedPathElement("a".to_string()),
+        ResolvedPathElement("b".to_string()),
+    ]);
     let path2 = ResolvedPath(vec![ResolvedPathElement("c".to_string())]);
 
     history.add(path1.clone(), ());

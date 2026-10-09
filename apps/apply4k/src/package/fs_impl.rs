@@ -1,4 +1,4 @@
-use crate::package::{meta, Content};
+use crate::package::{Content, meta};
 use crate::package::{ContentBasedHandler, Error, Package, PackageMeta, package_default_open};
 
 use crate::package::content;
@@ -43,9 +43,9 @@ impl Package for FSPackage {
     }
 
     async fn list(&self) -> Result<Vec<String>, Error> {
-        use tokio_stream::StreamExt;
         use itertools::Itertools;
-        
+        use tokio_stream::StreamExt;
+
         let dir_stream = tokio_stream::wrappers::ReadDirStream::new(
             tokio::fs::read_dir(self.dir.clone()).await?,
         );

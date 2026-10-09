@@ -139,11 +139,11 @@ Use `cargo build --profile puredev` if you need full debug info while debugging 
    - Implementations:
      - `HashingPlugin` — computes a content hash and stores it in the `apply.sync4k/hash` annotation.
      - `SkipAlreadyAppliedPlugin` — fetches existing object metadata from the cluster and skips re-applying if the hash (or configured labels/annotations) matches.
-     - `WaitPlugin` — handles `Wait` custom resources (`client.sync4k/v1`).
+      - `WaitPlugin` — handles `Wait` custom resources (`client.sync4k/v1`). It is a no-config plugin that resolves `Wait` targets (resources or `PackageReference`s), groups them by `(GVK, namespace)` to share watchers, and waits concurrently under a single timeout.
 
 ### Configuration
 
-Plugins implement `Configurable` (mutable) or `ImmutableConfigurable` (clone + patch). Config values come from `PackageMeta.options.extra_configuration`, which is a `serde_json::Value` object. Plugins use `optfield` to generate update structs that merge on top of defaults.
+Plugins implement `Configurable` (mutable) or `ImmutableConfigurable` (clone + patch). Config values come from `PackageMeta.options.extra_configuration`, which is a `serde_json::Value` object. Plugins use `optfield` to generate update structs that merge on top of defaults. Plugins that take no configuration implement `NoConfig` and gain `Configurable`/`ImmutableConfigurable` via blanket impls (e.g. `WaitPlugin`).
 
 ### Errors
 
@@ -191,6 +191,7 @@ Existing unit test modules:
 - `package_path` — parsing of relative paths.
 - `history` — SkipMap path lookups.
 - `util/timeout` — ISO8601 / human-readable duration parsing and display.
+- `plugins::manifest::wait` — CRD parsing, target materialization, condition evaluation, watcher configuration, timeout orchestration.
 
 ### Integration tests
 
@@ -202,6 +203,10 @@ Run them from the dedicated Nix dev shell:
 nix develop .#integration-tests
 cargo test -p apply4k --features integration-tests
 ```
+
+Existing integration test modules:
+- `smoke` — envtest control-plane sanity check.
+- `plugins::manifest::wait` — end-to-end wait for presence, status conditions, JSONPath, timeouts, and `PackageReference`s.
 
 See `.agents/integration-testing.md` for how to write integration tests.
 

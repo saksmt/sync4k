@@ -1,8 +1,8 @@
+use async_trait::async_trait;
 use std::io::Error;
 use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::pin::Pin;
-use async_trait::async_trait;
 use tokio::fs;
 use tokio::io::AsyncRead;
 
@@ -21,7 +21,7 @@ pub trait Content: Send + Sync {
 
 #[derive(Debug, Clone)]
 pub struct Metadata {
-    pub permissions: u32
+    pub permissions: u32,
 }
 impl Metadata {
     pub fn with_permissions_mask(self, mask: u32) -> Self {

@@ -4,16 +4,15 @@
 #![feature(duration_constructors)]
 #![feature(duration_constructors_lite)]
 
-pub mod k8s;
-pub mod package;
-pub mod plugins;
 pub mod api_definitions;
-pub mod k8s_parse;
-pub mod package_path;
-pub mod util;
-pub mod history;
 pub mod apply_context;
+pub mod history;
+pub mod k8s;
+pub mod k8s_parse;
+pub mod package;
+pub mod package_path;
+pub mod plugins;
+pub mod util;
 
 #[cfg(test)]
 mod tests;
-

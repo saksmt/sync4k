@@ -41,7 +41,10 @@ fn test_timeout_parsing_human_readable() {
     assert_eq!(t.0, Duration::from_micros(500) + Duration::from_nanos(100));
 
     let t: Timeout = "1hour 2minutes 3seconds".try_into().unwrap();
-    assert_eq!(t.0, Duration::from_hours(1) + Duration::from_mins(2) + Duration::from_secs(3));
+    assert_eq!(
+        t.0,
+        Duration::from_hours(1) + Duration::from_mins(2) + Duration::from_secs(3)
+    );
 }
 
 #[test]
@@ -58,7 +61,13 @@ fn test_timeout_to_iso8601() {
     let t = Timeout(Duration::from_hours(1) + Duration::from_mins(30));
     assert_eq!(t.to_iso8601(), "P0W0DT1H30M0S");
 
-    let t = Timeout(Duration::from_weeks(1) + Duration::from_days(2) + Duration::from_hours(3) + Duration::from_mins(4) + Duration::from_secs(5));
+    let t = Timeout(
+        Duration::from_weeks(1)
+            + Duration::from_days(2)
+            + Duration::from_hours(3)
+            + Duration::from_mins(4)
+            + Duration::from_secs(5),
+    );
     assert_eq!(t.to_iso8601(), "P1W2DT3H4M5S");
 }
 

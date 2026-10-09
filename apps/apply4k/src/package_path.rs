@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum RelativePathElement {
     Element(String),
-    Parent
+    Parent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd)]
@@ -46,7 +46,7 @@ impl PathBuilder {
 /// Absolute paths are not allowed
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(try_from = "&str", into = "String")]
-pub struct RelativePath (pub(crate) Vec<RelativePathElement>);
+pub struct RelativePath(pub(crate) Vec<RelativePathElement>);
 
 impl RelativePath {
     pub fn parse(str: &str) -> Result<RelativePath, String> {
@@ -67,7 +67,7 @@ impl RelativePath {
             match element {
                 RelativePathElement::Element(element) => {
                     result.0.push(ResolvedPathElement(element.clone()));
-                },
+                }
                 RelativePathElement::Parent => {
                     result.0.pop();
                 }
@@ -87,10 +87,13 @@ impl TryFrom<&str> for RelativePath {
 
 impl Into<String> for RelativePath {
     fn into(self) -> String {
-        self.0.iter().map(|element| match element {
-            RelativePathElement::Element(s) => s.clone(),
-            RelativePathElement::Parent => "..".to_string(),
-        }).collect::<Vec<String>>().join("/")
+        self.0
+            .iter()
+            .map(|element| match element {
+                RelativePathElement::Element(s) => s.clone(),
+                RelativePathElement::Parent => "..".to_string(),
+            })
+            .collect::<Vec<String>>()
+            .join("/")
     }
 }
-

@@ -1,7 +1,7 @@
 use crate::package::{ContentBasedHandler, PackageMeta};
+use crate::plugins::ImmutableConfigurable;
 use crate::plugins::file::FilePlugin;
 use crate::plugins::manifest::ManifestPlugin;
-use crate::plugins::ImmutableConfigurable;
 use anyhow::Result;
 use std::future::Future;
 

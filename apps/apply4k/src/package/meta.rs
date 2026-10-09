@@ -1,5 +1,5 @@
-use std::cmp::Ordering;
 use regex::Regex;
+use std::cmp::Ordering;
 
 #[derive(Clone, Debug)]
 pub struct PackageMeta {

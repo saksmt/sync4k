@@ -67,13 +67,16 @@ impl ApiDefinitions {
             let gvk = kube::core::gvk::GroupVersionKind::gvk(
                 &crd.spec.group,
                 &version.name,
-                &crd.spec.names.kind
+                &crd.spec.names.kind,
             );
 
-            self.cache
-                .write()
-                .await
-                .insert(gvk, ApiExtra { plural: plural.clone(), scope: scope.clone() });
+            self.cache.write().await.insert(
+                gvk,
+                ApiExtra {
+                    plural: plural.clone(),
+                    scope: scope.clone(),
+                },
+            );
         }
 
         Ok(())

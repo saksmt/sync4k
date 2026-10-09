@@ -1,10 +1,9 @@
-
+use crate::package::Content;
 use itertools::Itertools;
 use kube::api::{DynamicObject, GroupVersionKind};
 use serde::de::Deserialize;
 use thiserror::Error;
 use tokio::io::AsyncReadExt;
-use crate::package::Content;
 
 #[derive(Debug, Clone)]
 pub struct KubeObject {

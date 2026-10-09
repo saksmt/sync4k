@@ -777,9 +777,7 @@ fn build_dynamic_api(
     }
 }
 
-// Per-target watcher configuration helpers. These are retained for Phase 6
-// (individual-target watchers / annotation filtering) and are currently
-// exercised by unit tests even though group watchers use `build_group_watcher_config`.
+// Per-target watcher configuration helpers used by unit tests.
 #[allow(dead_code)]
 pub(crate) fn build_watcher_config(
     selectors: &[model::ObjectSelector],
@@ -929,8 +927,7 @@ fn convert_label_selector_requirement(
     }
 }
 
-// Annotation filtering helpers. These are retained for Phase 6 client-side
-// annotation filtering and are currently exercised by unit tests.
+// Annotation filtering helpers used by unit tests.
 #[allow(dead_code)]
 fn extract_annotation_filters(selectors: &[model::ObjectSelector]) -> HashMap<String, String> {
     selectors

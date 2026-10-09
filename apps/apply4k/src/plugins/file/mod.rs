@@ -1,7 +1,6 @@
 mod api;
-pub mod manifest;
 pub mod executable;
+pub mod manifest;
 pub use api::FilePlugin;
-pub use manifest::ManifestFilePlugin;
 pub use executable::ExecutableFilePlugin;
-
+pub use manifest::ManifestFilePlugin;

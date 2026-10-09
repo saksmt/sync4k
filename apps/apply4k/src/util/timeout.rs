@@ -1,8 +1,8 @@
 use regex::Regex;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
 use std::fmt::Formatter;
+use std::time::Duration;
 use thiserror::Error;
 
 #[derive(Debug, Clone, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize, JsonSchema)]
@@ -34,28 +34,25 @@ pub fn timeout_regex_pattern() -> &'static str {
     TIMEOUT_REGEX.as_str()
 }
 
-static TIMEOUT_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| Regex::new(
-    &format!("{}|{}", ISO8601_TIMEOUT_REGEX.as_str(), FREEFORM_TIMEOUT_REGEX.as_str())
-).unwrap());
+static TIMEOUT_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(&format!(
+        "{}|{}",
+        ISO8601_TIMEOUT_REGEX.as_str(),
+        FREEFORM_TIMEOUT_REGEX.as_str()
+    ))
+    .unwrap()
+});
 
 static ISO8601_TIMEOUT_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
     let p = |unit: &str| format!(r"((?<{unit}>\d+){})?", &unit[0..1].to_ascii_uppercase());
-    let period_units = [
-        p("weeks"),
-        p("days")
-    ];
-    let time_units = [
-        p("hours"),
-        p("minutes")
-    ];
+    let period_units = [p("weeks"), p("days")];
+    let time_units = [p("hours"), p("minutes")];
     let seconds = r"((?<seconds>\d+(\.\d+)?)S)?";
 
     let period = period_units.join("");
     let time = format!("{}{}", time_units.join(""), seconds);
     let r = format!("P{}(T{})?", period, time);
-    Regex::new(
-        &format!("^(?<iso8601>{r})$")
-    ).unwrap()
+    Regex::new(&format!("^(?<iso8601>{r})$")).unwrap()
 });
 
 static FREEFORM_TIMEOUT_PART_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
@@ -81,14 +78,13 @@ static FREEFORM_TIMEOUT_PART_REGEX: std::sync::LazyLock<Regex> = std::sync::Lazy
         p("second"),
     ];
     let unit = units.join("|");
-    let single_value = format!(r"(?<freeform_part>\s*(?<freeform_value>\d+)\s*(?<freeform_unit>{unit})\s*)");
+    let single_value =
+        format!(r"(?<freeform_part>\s*(?<freeform_value>\d+)\s*(?<freeform_unit>{unit})\s*)");
     Regex::new(&single_value).unwrap()
 });
 static FREEFORM_TIMEOUT_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
     let single_value = FREEFORM_TIMEOUT_PART_REGEX.as_str();
-    Regex::new(
-        &format!(r"^(?<freeform>{single_value}+)$")
-    ).unwrap()
+    Regex::new(&format!(r"^(?<freeform>{single_value}+)$")).unwrap()
 });
 
 #[derive(Error, Debug)]
@@ -107,7 +103,10 @@ impl Timeout {
         let subseconds = (self.0.subsec_nanos() as f64) * 10_f64.powi(-9);
         let seconds_with_frac = seconds as f64 + subseconds;
 
-        format!("P{}W{}DT{}H{}M{}S", weeks, days, hours, minutes, seconds_with_frac)
+        format!(
+            "P{}W{}DT{}H{}M{}S",
+            weeks, days, hours, minutes, seconds_with_frac
+        )
     }
 
     pub fn try_from_human_readable(string: &str) -> Result<Timeout, TimeoutParseError> {
@@ -117,7 +116,10 @@ impl Timeout {
 
         let mut result = Duration::ZERO;
         for part in FREEFORM_TIMEOUT_PART_REGEX.captures_iter(string) {
-            let value = part.name("freeform_value").ok_or(TimeoutParseError())?.as_str();
+            let value = part
+                .name("freeform_value")
+                .ok_or(TimeoutParseError())?
+                .as_str();
             let value = value.parse::<u64>().map_err(|_| TimeoutParseError())?;
 
             print!("{} GOT {} ", part.get(0).unwrap().as_str(), value);
@@ -155,7 +157,9 @@ impl Timeout {
     }
 
     pub fn try_from_iso8601(string: &str) -> Result<Timeout, TimeoutParseError> {
-        let captures = ISO8601_TIMEOUT_REGEX.captures(string).ok_or(TimeoutParseError())?;
+        let captures = ISO8601_TIMEOUT_REGEX
+            .captures(string)
+            .ok_or(TimeoutParseError())?;
 
         let mut result = Duration::ZERO;
 
@@ -176,7 +180,6 @@ impl Timeout {
             let hours = hours.parse::<u64>().map_err(|_| TimeoutParseError())?;
             Duration::from_hours(hours)
         };
-
 
         result += {
             let minutes = captures.name("minutes").map_or("0", |v| v.as_str());
@@ -212,13 +215,21 @@ impl std::fmt::Display for Timeout {
         let weeks = total_weeks;
 
         let millis = self.0.subsec_millis() as u64;
-        let micros = (self.0.subsec_micros() - Duration::from_millis(millis as u64).subsec_micros()) as u64;
-        let nanos = (self.0.subsec_nanos() - Duration::from_micros(micros as u64).subsec_nanos() - Duration::from_millis(millis as u64).subsec_nanos()) as u64;
+        let micros =
+            (self.0.subsec_micros() - Duration::from_millis(millis as u64).subsec_micros()) as u64;
+        let nanos = (self.0.subsec_nanos()
+            - Duration::from_micros(micros as u64).subsec_nanos()
+            - Duration::from_millis(millis as u64).subsec_nanos()) as u64;
 
         let mut parts = vec![];
         let mut push_part = |value: u64, name: &str| {
             if value > 0 {
-                parts.push(format!("{} {}{}", value, name, if value == 1 { "" } else { "s" }));
+                parts.push(format!(
+                    "{} {}{}",
+                    value,
+                    name,
+                    if value == 1 { "" } else { "s" }
+                ));
             }
         };
 

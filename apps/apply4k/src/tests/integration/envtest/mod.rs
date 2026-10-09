@@ -1,5 +1,5 @@
-use k8s_openapi::api::core::v1::Namespace;
 use k8s_openapi::NamespaceResourceScope;
+use k8s_openapi::api::core::v1::Namespace;
 use kube::api::{Api, ListParams};
 use kube::config::AuthInfo;
 use kube::{Client, Config, Resource};
@@ -258,7 +258,10 @@ fn write_token_auth_file(cert_dir: &TempDir) -> PathBuf {
 fn pick_free_port() -> u16 {
     let addr: SocketAddr = "127.0.0.1:0".parse().expect("invalid socket address");
     let listener = TcpListener::bind(addr).expect("failed to bind to find free port");
-    listener.local_addr().expect("failed to read local address").port()
+    listener
+        .local_addr()
+        .expect("failed to read local address")
+        .port()
 }
 
 /// Generate a process-unique suffix for namespace names.
