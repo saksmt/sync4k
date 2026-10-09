@@ -43,7 +43,7 @@ spec:
                             - package
                           properties:
                             manifestFilters:
-                              description: only wait for objects in specified path if they match this filters
+                              description: only wait for objects in specified path if they match these filters
                               items:
                                 anyOf:
                                 - required:

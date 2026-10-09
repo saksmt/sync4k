@@ -9,6 +9,7 @@ use kube::core::dynamic::ParseDynamicObjectError;
 use snafu::prelude::*;
 
 pub mod crd;
+pub(crate) mod model;
 
 #[derive(Debug, Snafu)]
 #[snafu(module, context(suffix(false)))]
@@ -24,6 +25,8 @@ pub enum Error {
         backtrace: Backtrace,
         source_document_name: String,
     },
+    #[snafu(display("PackageReference wait targets are not yet supported"))]
+    UnsupportedPackageReference { backtrace: Backtrace },
 }
 
 #[derive(Clone)]
@@ -54,11 +57,18 @@ impl<'a> ManifestPlugin for WaitPlugin<'a> {
             })?
             .spec;
 
-        let (_metadata_based, _complex): (Vec<_>, Vec<_>) = wait_cr
+        let targets: Vec<_> = wait_cr
             .objects
             .0
             .iter()
-            .partition(|it| metadata_is_enough(it));
+            .map(model::from_crd)
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
+
+        let (_metadata_based, _complex): (Vec<_>, Vec<_>) =
+            targets.iter().partition(|target| target.is_metadata_only());
 
         // kube::runtime::wait::await_condition()
         // kube::runtime::metadata_watcher()
@@ -67,21 +77,9 @@ impl<'a> ManifestPlugin for WaitPlugin<'a> {
     }
 }
 
-fn metadata_is_enough(cr: &crd::WaitObjectSpec) -> bool {
-    fn only_presence_matchers(matchers: &Vec<crd::WaitTarget>) -> bool {
-        matchers
-            .iter()
-            .all(|it| matches!(it, crd::WaitTarget::Presence(..)))
-    }
-    match cr {
-        crd::WaitObjectSpec::Resource(resource) => only_presence_matchers(&resource.wait_for),
-        crd::WaitObjectSpec::PackageReference(reference) => {
-            only_presence_matchers(&reference.wait_for)
-        }
-    }
-}
-
 impl<'a> WaitPlugin<'a> {
+    /// Phase 4 placeholder for materializing a `PackageReference` target into
+    /// concrete `WaitTarget` objects by resolving the referenced manifest.
     #[allow(dead_code)]
     fn materialize(
         &self,
@@ -89,20 +87,14 @@ impl<'a> WaitPlugin<'a> {
         _target_manifest_file_path: &RelativePath,
         _take_from_original: &crd::WaitObjectMatchRefSpec,
         _filter_manifests: &Option<Vec<crd::ObjectSelector>>,
-        _conditions: &Vec<crd::WaitTarget>,
-    ) -> Vec<MaterializedWaitOptions> {
+        _conditions: &[crd::WaitTarget],
+    ) -> Vec<model::WaitTarget> {
         todo!()
     }
 }
 
+/// Phase 4 placeholder for applying manifest filters to an `AppliedManifest`.
 #[allow(dead_code)]
-fn manifest_matches(_manifest: &AppliedManifest, _filters: &Vec<crd::ObjectSelector>) -> bool {
+fn manifest_matches(_manifest: &AppliedManifest, _filters: &[crd::ObjectSelector]) -> bool {
     todo!()
-}
-
-#[allow(dead_code)]
-struct MaterializedWaitOptions {
-    api_resource: crd::GVK,
-    object_selector: Vec<crd::ObjectSelector>,
-    wait_for: Vec<crd::WaitTarget>,
 }

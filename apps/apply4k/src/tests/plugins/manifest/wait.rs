@@ -1,7 +1,23 @@
 use crate::plugins::manifest::wait::crd;
+use crate::plugins::manifest::wait::model;
+use kube::api::GroupVersionKind;
 
 fn parse_wait(yaml: &str) -> crd::Wait {
     serde_yaml::from_str(yaml).expect("wait manifest should parse")
+}
+
+fn targets_from_wait(yaml: &str) -> Vec<model::WaitTarget> {
+    let wait = parse_wait(yaml);
+    wait.spec
+        .objects
+        .0
+        .iter()
+        .map(model::from_crd)
+        .collect::<Result<Vec<_>, _>>()
+        .expect("conversion should succeed")
+        .into_iter()
+        .flatten()
+        .collect()
 }
 
 #[test]
@@ -318,4 +334,262 @@ spec:
     assert_eq!(kind, "Deployment");
     assert_eq!(name, "my-deploy");
     assert_eq!(namespace, "default");
+}
+
+#[test]
+fn convert_metadata_only_resource_target() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: metadata-only-wait
+spec:
+  timeout: 30s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - namespace: default
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    assert_eq!(targets.len(), 1);
+    let target = &targets[0];
+    assert!(target.is_metadata_only());
+    assert_eq!(
+        target.gvk,
+        GroupVersionKind::gvk("apps", "v1", "Deployment")
+    );
+    assert_eq!(target.selectors.len(), 1);
+    assert!(matches!(
+        target.selectors[0],
+        model::ObjectSelector::Namespace(ref ns) if ns == "default"
+    ));
+    assert_eq!(target.conditions.len(), 1);
+    assert!(matches!(
+        target.conditions[0],
+        model::WaitCondition::Presence(model::PresenceCondition::Present)
+    ));
+}
+
+#[test]
+fn convert_full_object_resource_with_status_condition() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: status-condition-wait
+spec:
+  timeout: 30s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - apiVersion: apps/v1
+            kind: Deployment
+            name: my-deploy
+        waitFor:
+          - statusCondition: Ready
+"#,
+    );
+
+    assert_eq!(targets.len(), 1);
+    let target = &targets[0];
+    assert!(!target.is_metadata_only());
+    assert_eq!(
+        target.gvk,
+        GroupVersionKind::gvk("apps", "v1", "Deployment")
+    );
+    assert_eq!(target.selectors.len(), 1);
+    assert!(matches!(
+        target.selectors[0],
+        model::ObjectSelector::Name(ref name) if name == "my-deploy"
+    ));
+    assert_eq!(target.conditions.len(), 1);
+    assert!(matches!(
+        target.conditions[0],
+        model::WaitCondition::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
+    ));
+}
+
+#[test]
+fn convert_full_object_resource_with_json_path() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: jsonpath-wait
+spec:
+  timeout: 10s
+  objects:
+    - resource:
+        apiResource:
+          kind: ConfigMap
+        selectors: []
+        waitFor:
+          - jsonPath:
+              expression: ".data.foo"
+"#,
+    );
+
+    assert_eq!(targets.len(), 1);
+    let target = &targets[0];
+    assert!(!target.is_metadata_only());
+    assert_eq!(target.gvk, GroupVersionKind::gvk("", "v1", "ConfigMap"));
+    assert!(target.selectors.is_empty());
+    assert_eq!(target.conditions.len(), 1);
+    assert!(matches!(
+        target.conditions[0],
+        model::WaitCondition::JsonPath(model::JsonPathCondition { ref expression }) if expression == ".data.foo"
+    ));
+}
+
+#[test]
+fn convert_mixed_wait_targets_on_same_object() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: mixed-wait
+spec:
+  timeout: 30s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: v1
+          kind: Pod
+        selectors:
+          - namespace: default
+          - apiVersion: v1
+            kind: Pod
+            name: my-pod
+        waitFor:
+          - presence: present
+          - statusCondition: Ready
+"#,
+    );
+
+    assert_eq!(targets.len(), 1);
+    let target = &targets[0];
+    assert!(!target.is_metadata_only());
+    assert_eq!(target.gvk, GroupVersionKind::gvk("", "v1", "Pod"));
+    assert_eq!(target.selectors.len(), 2);
+    assert_eq!(target.conditions.len(), 2);
+    assert!(matches!(
+        target.conditions[0],
+        model::WaitCondition::Presence(model::PresenceCondition::Present)
+    ));
+    assert!(matches!(
+        target.conditions[1],
+        model::WaitCondition::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
+    ));
+}
+
+#[test]
+fn classify_metadata_only_vs_full_object_targets() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: classify-wait
+spec:
+  timeout: 30s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - namespace: default
+        waitFor:
+          - presence: present
+    - resource:
+        apiResource:
+          apiVersion: v1
+          kind: Pod
+        selectors:
+          - apiVersion: v1
+            kind: Pod
+            name: my-pod
+        waitFor:
+          - jsonPath:
+              expression: ".status.phase"
+"#,
+    );
+
+    assert_eq!(targets.len(), 2);
+    assert!(targets[0].is_metadata_only());
+    assert!(!targets[1].is_metadata_only());
+}
+
+#[test]
+fn convert_resource_with_empty_wait_for_defaults_to_present() {
+    let targets = targets_from_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: default-present-wait
+spec:
+  timeout: 30s
+  objects:
+    - resource:
+        apiResource:
+          apiVersion: apps/v1
+          kind: Deployment
+        selectors:
+          - namespace: default
+        waitFor: []
+"#,
+    );
+
+    assert_eq!(targets.len(), 1);
+    let target = &targets[0];
+    assert!(target.is_metadata_only());
+    assert_eq!(
+        target.gvk,
+        GroupVersionKind::gvk("apps", "v1", "Deployment")
+    );
+    assert_eq!(target.conditions.len(), 1);
+    assert!(matches!(
+        target.conditions[0],
+        model::WaitCondition::Presence(model::PresenceCondition::Present)
+    ));
+}
+
+#[test]
+fn convert_package_reference_returns_unsupported_error() {
+    let wait = parse_wait(
+        r#"
+apiVersion: client.sync4k/v1
+kind: Wait
+metadata:
+  name: unsupported-ref-wait
+spec:
+  timeout: 1m
+  objects:
+    - packageReference:
+        source: ./base.yaml
+        waitFor:
+          - presence: present
+"#,
+    );
+
+    assert_eq!(wait.spec.objects.0.len(), 1);
+    let result = model::from_crd(&wait.spec.objects.0[0]);
+    assert!(matches!(
+        result,
+        Err(crate::plugins::manifest::wait::Error::UnsupportedPackageReference { .. })
+    ));
 }
