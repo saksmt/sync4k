@@ -7,7 +7,7 @@ use crate::plugins::manifest::wait::crd;
 use crate::plugins::manifest::wait::model;
 use crate::plugins::manifest::wait::model::{
     EvaluationResult, JsonPathCondition, PerResourceStatusCondition, PresenceCondition,
-    StatusCondition, WaitCondition, WaitTarget,
+    StatusCondition, WaitConditionKind, WaitTarget,
 };
 use crate::plugins::manifest::wait::{
     Error, FakeWatchDriver, WaitPlugin, build_group_watcher_config, build_watcher_config,
@@ -397,7 +397,7 @@ spec:
     assert_eq!(target.conditions.len(), 1);
     assert!(matches!(
         target.conditions[0],
-        model::WaitCondition::Presence(model::PresenceCondition::Present)
+        model::WaitConditionKind::Presence(model::PresenceCondition::Present)
     ));
 }
 
@@ -440,7 +440,7 @@ spec:
     assert_eq!(target.conditions.len(), 1);
     assert!(matches!(
         target.conditions[0],
-        model::WaitCondition::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
+        model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
     ));
 }
 
@@ -473,7 +473,7 @@ spec:
     assert_eq!(target.conditions.len(), 1);
     assert!(matches!(
         target.conditions[0],
-        model::WaitCondition::JsonPath(model::JsonPathCondition { ref expression, .. }) if expression == ".data.foo"
+        model::WaitConditionKind::JsonPath(model::JsonPathCondition { ref expression, .. }) if expression == ".data.foo"
     ));
 }
 
@@ -511,11 +511,11 @@ spec:
     assert_eq!(target.conditions.len(), 2);
     assert!(matches!(
         target.conditions[0],
-        model::WaitCondition::Presence(model::PresenceCondition::Present)
+        model::WaitConditionKind::Presence(model::PresenceCondition::Present)
     ));
     assert!(matches!(
         target.conditions[1],
-        model::WaitCondition::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
+        model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
     ));
 }
 
@@ -588,7 +588,7 @@ spec:
     assert_eq!(target.conditions.len(), 1);
     assert!(matches!(
         target.conditions[0],
-        model::WaitCondition::Presence(model::PresenceCondition::Present)
+        model::WaitConditionKind::Presence(model::PresenceCondition::Present)
     ));
 }
 
@@ -1175,7 +1175,7 @@ fn evaluate_present_succeeds_when_object_exists() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
     };
     let obj = make_object(json!({}));
 
@@ -1187,12 +1187,12 @@ fn evaluate_present_fails_when_object_absent() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
     };
 
     let result = target.evaluate(None);
     assert!(
-        matches!(result, EvaluationResult::Failure { ref condition, .. } if matches!(condition, WaitCondition::Presence(PresenceCondition::Present)))
+        matches!(result, EvaluationResult::Failure { ref condition, .. } if matches!(condition, WaitConditionKind::Presence(PresenceCondition::Present)))
     );
 }
 
@@ -1201,7 +1201,7 @@ fn evaluate_absent_succeeds_when_object_absent() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::Presence(PresenceCondition::Absent)],
+        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Absent)],
     };
 
     assert_eq!(target.evaluate(None), EvaluationResult::Success);
@@ -1212,13 +1212,13 @@ fn evaluate_absent_fails_when_object_exists() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::Presence(PresenceCondition::Absent)],
+        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Absent)],
     };
     let obj = make_object(json!({}));
 
     let result = target.evaluate(Some(&obj));
     assert!(
-        matches!(result, EvaluationResult::Failure { ref condition, .. } if matches!(condition, WaitCondition::Presence(PresenceCondition::Absent)))
+        matches!(result, EvaluationResult::Failure { ref condition, .. } if matches!(condition, WaitConditionKind::Presence(PresenceCondition::Absent)))
     );
 }
 
@@ -1227,7 +1227,7 @@ fn evaluate_status_condition_succeeds_when_true() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::StatusCondition(StatusCondition::Type(
+        conditions: vec![WaitConditionKind::StatusCondition(StatusCondition::Type(
             "Ready".to_string(),
         ))],
     };
@@ -1245,7 +1245,7 @@ fn evaluate_status_condition_fails_when_false() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::StatusCondition(StatusCondition::Type(
+        conditions: vec![WaitConditionKind::StatusCondition(StatusCondition::Type(
             "Ready".to_string(),
         ))],
     };
@@ -1266,7 +1266,7 @@ fn evaluate_status_condition_fails_when_missing() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::StatusCondition(StatusCondition::Type(
+        conditions: vec![WaitConditionKind::StatusCondition(StatusCondition::Type(
             "Ready".to_string(),
         ))],
     };
@@ -1284,7 +1284,7 @@ fn evaluate_per_resource_status_condition_uses_gvk_mapping() {
     let target = WaitTarget {
         gvk: pod_gvk.clone(),
         selectors: vec![],
-        conditions: vec![WaitCondition::StatusCondition(
+        conditions: vec![WaitConditionKind::StatusCondition(
             StatusCondition::PerResource(vec![PerResourceStatusCondition {
                 resource_type: pod_gvk,
                 required_value: "Ready".to_string(),
@@ -1305,7 +1305,7 @@ fn evaluate_per_resource_status_condition_fails_without_mapping() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::StatusCondition(
+        conditions: vec![WaitConditionKind::StatusCondition(
             StatusCondition::PerResource(vec![PerResourceStatusCondition {
                 resource_type: GroupVersionKind::gvk("", "v1", "Pod"),
                 required_value: "Ready".to_string(),
@@ -1330,7 +1330,7 @@ fn evaluate_json_path_succeeds_on_truthy_result() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("", "v1", "Pod"),
         selectors: vec![],
-        conditions: vec![WaitCondition::JsonPath(JsonPathCondition {
+        conditions: vec![WaitConditionKind::JsonPath(JsonPathCondition {
             expression: ".status.phase".to_string(),
             path,
         })],
@@ -1346,7 +1346,7 @@ fn evaluate_json_path_fails_on_empty_result() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("", "v1", "Pod"),
         selectors: vec![],
-        conditions: vec![WaitCondition::JsonPath(JsonPathCondition {
+        conditions: vec![WaitConditionKind::JsonPath(JsonPathCondition {
             expression: ".status.missing".to_string(),
             path,
         })],
@@ -1365,7 +1365,7 @@ fn evaluate_json_path_fails_when_object_absent() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("", "v1", "Pod"),
         selectors: vec![],
-        conditions: vec![WaitCondition::JsonPath(JsonPathCondition {
+        conditions: vec![WaitConditionKind::JsonPath(JsonPathCondition {
             expression: ".status.phase".to_string(),
             path,
         })],
@@ -1382,7 +1382,7 @@ fn watcher_classification_metadata_only_for_presence() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
     };
 
     assert!(target.is_metadata_only());
@@ -1393,7 +1393,7 @@ fn watcher_classification_full_object_for_status_condition() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
-        conditions: vec![WaitCondition::StatusCondition(StatusCondition::Type(
+        conditions: vec![WaitConditionKind::StatusCondition(StatusCondition::Type(
             "Ready".to_string(),
         ))],
     };
@@ -1407,7 +1407,7 @@ fn watcher_classification_full_object_for_json_path() {
     let target = WaitTarget {
         gvk: GroupVersionKind::gvk("", "v1", "Pod"),
         selectors: vec![],
-        conditions: vec![WaitCondition::JsonPath(JsonPathCondition {
+        conditions: vec![WaitConditionKind::JsonPath(JsonPathCondition {
             expression: ".status.phase".to_string(),
             path,
         })],
@@ -1422,8 +1422,8 @@ fn watcher_classification_full_object_for_mixed_conditions() {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![],
         conditions: vec![
-            WaitCondition::Presence(PresenceCondition::Present),
-            WaitCondition::StatusCondition(StatusCondition::Type("Ready".to_string())),
+            WaitConditionKind::Presence(PresenceCondition::Present),
+            WaitConditionKind::StatusCondition(StatusCondition::Type("Ready".to_string())),
         ],
     };
 
@@ -1894,7 +1894,7 @@ async fn orchestration_multiple_groups_concurrently() {
                 model::ObjectSelector::Namespace("default".to_string()),
                 model::ObjectSelector::Name("deploy-a".to_string()),
             ],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
         WaitTarget {
             gvk: configmap_gvk.clone(),
@@ -1902,7 +1902,7 @@ async fn orchestration_multiple_groups_concurrently() {
                 model::ObjectSelector::Namespace("default".to_string()),
                 model::ObjectSelector::Name("cm-a".to_string()),
             ],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
     ];
 
@@ -1936,7 +1936,7 @@ async fn orchestration_fail_fast_across_groups() {
                 model::ObjectSelector::Namespace("default".to_string()),
                 model::ObjectSelector::Name("deploy-a".to_string()),
             ],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
         WaitTarget {
             gvk: configmap_gvk.clone(),
@@ -1944,7 +1944,7 @@ async fn orchestration_fail_fast_across_groups() {
                 model::ObjectSelector::Namespace("default".to_string()),
                 model::ObjectSelector::Name("cm-a".to_string()),
             ],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
     ];
 
@@ -2029,7 +2029,7 @@ fn group_watcher_config_single_name_emits_equality_field_selector() {
     let targets = vec![WaitTarget {
         gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
         selectors: vec![model::ObjectSelector::Name("my-deploy".to_string())],
-        conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
     }];
     let config = build_group_watcher_config(&targets);
     assert_eq!(
@@ -2045,12 +2045,12 @@ fn group_watcher_config_multiple_names_omits_field_selector() {
         WaitTarget {
             gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
             selectors: vec![model::ObjectSelector::Name("deploy-a".to_string())],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
         WaitTarget {
             gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
             selectors: vec![model::ObjectSelector::Name("deploy-b".to_string())],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
     ];
     let config = build_group_watcher_config(&targets);
@@ -2064,7 +2064,7 @@ fn group_watcher_config_mixed_name_and_unnamed_omits_field_selector() {
         WaitTarget {
             gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
             selectors: vec![model::ObjectSelector::Name("deploy-a".to_string())],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
         WaitTarget {
             gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
@@ -2072,7 +2072,7 @@ fn group_watcher_config_mixed_name_and_unnamed_omits_field_selector() {
                 "app".to_string(),
                 "my-app".to_string(),
             )]))],
-            conditions: vec![WaitCondition::Presence(PresenceCondition::Present)],
+            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
         },
     ];
     let config = build_group_watcher_config(&targets);

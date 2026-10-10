@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) struct WaitTarget {
     pub gvk: GroupVersionKind,
     pub selectors: Vec<ObjectSelector>,
-    pub conditions: Vec<WaitCondition>,
+    pub conditions: Vec<WaitConditionKind>,
 }
 
 impl WaitTarget {
@@ -23,7 +23,7 @@ impl WaitTarget {
     pub(crate) fn is_metadata_only(&self) -> bool {
         self.conditions
             .iter()
-            .all(|condition| matches!(condition, WaitCondition::Presence(..)))
+            .all(|condition| matches!(condition, WaitConditionKind::Presence(..)))
     }
 
     /// Evaluate all wait conditions for this target against the provided
@@ -35,7 +35,7 @@ impl WaitTarget {
     #[allow(dead_code)]
     pub(crate) fn evaluate(&self, object: Option<&DynamicObject>) -> EvaluationResult {
         for condition in &self.conditions {
-            match evaluate_condition(condition, object, &self.gvk) {
+            match condition.evaluate(object, &self.gvk) {
                 EvaluationResult::Success => {}
                 failure @ EvaluationResult::Failure { .. } => return failure,
             }
@@ -49,7 +49,7 @@ impl WaitTarget {
     pub(crate) fn from_manifest(
         manifest: &AppliedManifest,
         match_by: Option<&crd::WaitObjectMatchRefSpec>,
-        conditions: &[WaitCondition],
+        conditions: &[WaitConditionKind],
     ) -> Self {
         let mut selectors = Vec::new();
 
@@ -163,12 +163,36 @@ pub(crate) enum ObjectSelector {
     Annotations(HashMap<String, String>),
 }
 
-/// A single condition that must be satisfied by a selected object.
+/// A condition that can be evaluated against an object's state.
+pub(crate) trait WaitCondition: std::fmt::Debug + Send + Sync {
+    /// Evaluate the condition against the provided object state.
+    fn evaluate(
+        &self,
+        object: Option<&DynamicObject>,
+        target_gvk: &GroupVersionKind,
+    ) -> EvaluationResult;
+}
+
+/// A single resolved condition that must be satisfied by a selected object.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum WaitCondition {
+pub(crate) enum WaitConditionKind {
     Presence(PresenceCondition),
     StatusCondition(StatusCondition),
     JsonPath(JsonPathCondition),
+}
+
+impl WaitCondition for WaitConditionKind {
+    fn evaluate(
+        &self,
+        object: Option<&DynamicObject>,
+        target_gvk: &GroupVersionKind,
+    ) -> EvaluationResult {
+        match self {
+            WaitConditionKind::Presence(condition) => condition.evaluate(object, target_gvk),
+            WaitConditionKind::StatusCondition(condition) => condition.evaluate(object, target_gvk),
+            WaitConditionKind::JsonPath(condition) => condition.evaluate(object, target_gvk),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -201,119 +225,135 @@ pub(crate) struct JsonPathCondition {
 pub(crate) enum EvaluationResult {
     Success,
     Failure {
-        condition: WaitCondition,
+        condition: WaitConditionKind,
         reason: String,
     },
 }
 
-fn evaluate_condition(
-    condition: &WaitCondition,
-    object: Option<&DynamicObject>,
-    target_gvk: &GroupVersionKind,
-) -> EvaluationResult {
-    match condition {
-        WaitCondition::Presence(PresenceCondition::Present) => {
-            if object.is_some() {
-                EvaluationResult::Success
-            } else {
-                EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: "object is absent".to_string(),
+impl WaitCondition for PresenceCondition {
+    fn evaluate(
+        &self,
+        object: Option<&DynamicObject>,
+        _target_gvk: &GroupVersionKind,
+    ) -> EvaluationResult {
+        match self {
+            PresenceCondition::Present => {
+                if object.is_some() {
+                    EvaluationResult::Success
+                } else {
+                    EvaluationResult::Failure {
+                        condition: WaitConditionKind::Presence(self.clone()),
+                        reason: "object is absent".to_string(),
+                    }
+                }
+            }
+            PresenceCondition::Absent => {
+                if object.is_none() {
+                    EvaluationResult::Success
+                } else {
+                    EvaluationResult::Failure {
+                        condition: WaitConditionKind::Presence(self.clone()),
+                        reason: "object is present".to_string(),
+                    }
                 }
             }
         }
-        WaitCondition::Presence(PresenceCondition::Absent) => {
-            if object.is_none() {
-                EvaluationResult::Success
-            } else {
-                EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: "object is present".to_string(),
-                }
+    }
+}
+
+impl WaitCondition for StatusCondition {
+    fn evaluate(
+        &self,
+        object: Option<&DynamicObject>,
+        target_gvk: &GroupVersionKind,
+    ) -> EvaluationResult {
+        let Some(object) = object else {
+            return EvaluationResult::Failure {
+                condition: WaitConditionKind::StatusCondition(self.clone()),
+                reason: "object is absent".to_string(),
+            };
+        };
+
+        let conditions = object
+            .data
+            .get("status")
+            .and_then(|status| status.get("conditions"))
+            .and_then(|conditions| conditions.as_array());
+
+        let Some(conditions) = conditions else {
+            return EvaluationResult::Failure {
+                condition: WaitConditionKind::StatusCondition(self.clone()),
+                reason: "status.conditions not found".to_string(),
+            };
+        };
+
+        let required_type = match self {
+            StatusCondition::Type(condition_type) => Some(condition_type.as_str()),
+            StatusCondition::PerResource(mapping) => mapping
+                .iter()
+                .find(|entry| &entry.resource_type == target_gvk)
+                .map(|entry| entry.required_value.as_str()),
+        };
+
+        let Some(required_type) = required_type else {
+            return EvaluationResult::Failure {
+                condition: WaitConditionKind::StatusCondition(self.clone()),
+                reason: format!(
+                    "no condition type mapped for GVK {}/{}",
+                    target_gvk.group, target_gvk.kind
+                ),
+            };
+        };
+
+        let found = conditions.iter().any(|condition_value| {
+            condition_value.get("type").and_then(|t| t.as_str()) == Some(required_type)
+                && condition_value.get("status").and_then(|s| s.as_str()) == Some("True")
+        });
+
+        if found {
+            EvaluationResult::Success
+        } else {
+            EvaluationResult::Failure {
+                condition: WaitConditionKind::StatusCondition(self.clone()),
+                reason: format!("condition {required_type} is not True"),
             }
         }
-        WaitCondition::StatusCondition(spec) => {
-            let Some(object) = object else {
+    }
+}
+
+impl WaitCondition for JsonPathCondition {
+    fn evaluate(
+        &self,
+        object: Option<&DynamicObject>,
+        _target_gvk: &GroupVersionKind,
+    ) -> EvaluationResult {
+        let Some(object) = object else {
+            return EvaluationResult::Failure {
+                condition: WaitConditionKind::JsonPath(self.clone()),
+                reason: "object is absent".to_string(),
+            };
+        };
+
+        let value = match serde_json::to_value(object) {
+            Ok(value) => value,
+            Err(source) => {
                 return EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: "object is absent".to_string(),
+                    condition: WaitConditionKind::JsonPath(self.clone()),
+                    reason: format!("failed to serialize object: {source}"),
                 };
-            };
-
-            let conditions = object
-                .data
-                .get("status")
-                .and_then(|status| status.get("conditions"))
-                .and_then(|conditions| conditions.as_array());
-
-            let Some(conditions) = conditions else {
-                return EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: "status.conditions not found".to_string(),
-                };
-            };
-
-            let required_type = match spec {
-                StatusCondition::Type(condition_type) => Some(condition_type.as_str()),
-                StatusCondition::PerResource(mapping) => mapping
-                    .iter()
-                    .find(|entry| &entry.resource_type == target_gvk)
-                    .map(|entry| entry.required_value.as_str()),
-            };
-
-            let Some(required_type) = required_type else {
-                return EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: format!(
-                        "no condition type mapped for GVK {}/{}",
-                        target_gvk.group, target_gvk.kind
-                    ),
-                };
-            };
-
-            let found = conditions.iter().any(|condition_value| {
-                condition_value.get("type").and_then(|t| t.as_str()) == Some(required_type)
-                    && condition_value.get("status").and_then(|s| s.as_str()) == Some("True")
-            });
-
-            if found {
-                EvaluationResult::Success
-            } else {
-                EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: format!("condition {required_type} is not True"),
-                }
             }
-        }
-        WaitCondition::JsonPath(spec) => {
-            let Some(object) = object else {
-                return EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: "object is absent".to_string(),
-                };
-            };
+        };
 
-            let value = match serde_json::to_value(object) {
-                Ok(value) => value,
-                Err(source) => {
-                    return EvaluationResult::Failure {
-                        condition: condition.clone(),
-                        reason: format!("failed to serialize object: {source}"),
-                    };
-                }
-            };
-
-            let result = spec.path.find(&value);
-            if json_path_result_is_truthy(&result) {
-                EvaluationResult::Success
-            } else {
-                EvaluationResult::Failure {
-                    condition: condition.clone(),
-                    reason: format!(
-                        "JSONPath expression {} returned empty or falsy result",
-                        spec.expression
-                    ),
-                }
+        let result = self.path.find(&value);
+        if json_path_result_is_truthy(&result) {
+            EvaluationResult::Success
+        } else {
+            EvaluationResult::Failure {
+                condition: WaitConditionKind::JsonPath(self.clone()),
+                reason: format!(
+                    "JSONPath expression {} returned empty or falsy result",
+                    self.expression
+                ),
             }
         }
     }
@@ -340,40 +380,42 @@ pub(crate) fn from_crd(
     spec: &crd::WaitObjectSpec,
 ) -> Result<Vec<WaitTarget>, super::Error> {
     match spec {
-        crd::WaitObjectSpec::Resource(resource) => Ok(vec![from_resource(resource)?]),
+        crd::WaitObjectSpec::Resource(resource) => Ok(vec![WaitTarget::from_resource(resource)?]),
         crd::WaitObjectSpec::PackageReference(reference) => {
             plugin.materialize(this_manifest_path, reference)
         }
     }
 }
 
-fn from_resource(resource: &crd::WaitResource) -> Result<WaitTarget, super::Error> {
-    let gvk = to_kube_gvk(&resource.api_resource);
-    let selectors = resource
-        .selectors
-        .iter()
-        .flat_map(convert_selector)
-        .collect();
-    let conditions = convert_conditions(&resource.wait_for)?;
+impl WaitTarget {
+    pub(crate) fn from_resource(resource: &crd::WaitResource) -> Result<Self, super::Error> {
+        let gvk = to_kube_gvk(&resource.api_resource);
+        let selectors = resource
+            .selectors
+            .iter()
+            .flat_map(convert_selector)
+            .collect();
+        let conditions = convert_conditions(&resource.wait_for)?;
 
-    Ok(WaitTarget {
-        gvk,
-        selectors,
-        conditions,
-    })
+        Ok(Self {
+            gvk,
+            selectors,
+            conditions,
+        })
+    }
 }
 
 pub(crate) fn convert_conditions(
     conditions: &[crd::WaitTarget],
-) -> Result<Vec<WaitCondition>, super::Error> {
-    let mut result: Vec<WaitCondition> = conditions
+) -> Result<Vec<WaitConditionKind>, super::Error> {
+    let mut result: Vec<WaitConditionKind> = conditions
         .iter()
-        .map(convert_condition)
+        .map(WaitConditionKind::try_from)
         .collect::<Result<Vec<_>, _>>()?;
 
     // Default to presence: present when no conditions are specified.
     if result.is_empty() {
-        result.push(WaitCondition::Presence(PresenceCondition::Present));
+        result.push(WaitConditionKind::Presence(PresenceCondition::Present));
     }
 
     Ok(result)
@@ -420,41 +462,45 @@ pub(crate) fn convert_selector(selector: &crd::ObjectSelector) -> Vec<ObjectSele
     }
 }
 
-pub(crate) fn convert_condition(
-    condition: &crd::WaitTarget,
-) -> Result<WaitCondition, super::Error> {
-    Ok(match condition {
-        crd::WaitTarget::Presence(state) => WaitCondition::Presence(match state {
-            crd::ResourceState::Present => PresenceCondition::Present,
-            crd::ResourceState::Absent => PresenceCondition::Absent,
-        }),
-        crd::WaitTarget::StatusCondition(spec) => {
-            WaitCondition::StatusCondition(convert_status_condition(spec))
-        }
-        crd::WaitTarget::JsonPath(spec) => WaitCondition::JsonPath(JsonPathCondition {
-            expression: spec.expression.clone(),
-            path: JsonPath::try_from(spec.expression.as_str()).context(
-                super::error::InvalidJsonPath {
-                    expression: spec.expression.clone(),
-                },
-            )?,
-        }),
-    })
+impl TryFrom<&crd::WaitTarget> for WaitConditionKind {
+    type Error = super::Error;
+
+    fn try_from(condition: &crd::WaitTarget) -> Result<Self, Self::Error> {
+        Ok(match condition {
+            crd::WaitTarget::Presence(state) => WaitConditionKind::Presence(match state {
+                crd::ResourceState::Present => PresenceCondition::Present,
+                crd::ResourceState::Absent => PresenceCondition::Absent,
+            }),
+            crd::WaitTarget::StatusCondition(spec) => {
+                WaitConditionKind::StatusCondition(StatusCondition::from(spec))
+            }
+            crd::WaitTarget::JsonPath(spec) => WaitConditionKind::JsonPath(JsonPathCondition {
+                expression: spec.expression.clone(),
+                path: JsonPath::try_from(spec.expression.as_str()).context(
+                    super::error::InvalidJsonPath {
+                        expression: spec.expression.clone(),
+                    },
+                )?,
+            }),
+        })
+    }
 }
 
-fn convert_status_condition(spec: &crd::StatusConditionSpec) -> StatusCondition {
-    match spec {
-        crd::StatusConditionSpec::Type(condition_type) => {
-            StatusCondition::Type(condition_type.clone())
+impl From<&crd::StatusConditionSpec> for StatusCondition {
+    fn from(spec: &crd::StatusConditionSpec) -> Self {
+        match spec {
+            crd::StatusConditionSpec::Type(condition_type) => {
+                StatusCondition::Type(condition_type.clone())
+            }
+            crd::StatusConditionSpec::PerResource { per_resource } => StatusCondition::PerResource(
+                per_resource
+                    .iter()
+                    .map(|entry| PerResourceStatusCondition {
+                        resource_type: to_kube_gvk(&entry.resource_type),
+                        required_value: entry.required_value.clone(),
+                    })
+                    .collect(),
+            ),
         }
-        crd::StatusConditionSpec::PerResource { per_resource } => StatusCondition::PerResource(
-            per_resource
-                .iter()
-                .map(|entry| PerResourceStatusCondition {
-                    resource_type: to_kube_gvk(&entry.resource_type),
-                    required_value: entry.required_value.clone(),
-                })
-                .collect(),
-        ),
     }
 }
