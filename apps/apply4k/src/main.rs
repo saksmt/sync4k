@@ -333,14 +333,14 @@ async fn run() -> Result<()> {
     let manifest_plugins = (
         plugins::manifest::HashingPlugin::default(),
         (
-            plugins::manifest::SkipAlreadyAppliedPlugin::new_default(
-                kube_client.clone(),
-                &api_definitions,
-            ),
             plugins::manifest::wait::WaitPlugin::new(
                 kube_client.clone(),
                 &api_definitions,
                 service.history(),
+            ),
+            plugins::manifest::SkipAlreadyAppliedPlugin::new_default(
+                kube_client.clone(),
+                &api_definitions,
             ),
         ),
     );

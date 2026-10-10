@@ -1,3 +1,4 @@
+use crate::history::AppliedManifest;
 use crate::package_path::ResolvedPath;
 use crate::plugins::manifest::wait::crd;
 use jsonpath_rust::JsonPath;
@@ -5,7 +6,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
 use kube::api::{DynamicObject, GroupVersionKind};
 use serde_json::Value;
 use snafu::ResultExt;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// A fully resolved wait target, ready for evaluation against cluster objects.
 #[derive(Debug, Clone, PartialEq)]
@@ -40,6 +41,113 @@ impl WaitTarget {
             }
         }
         EvaluationResult::Success
+    }
+
+    /// Build a `WaitTarget` from an applied manifest and optional matching
+    /// rules from a `PackageReference`.
+    #[allow(dead_code)]
+    pub(crate) fn from_manifest(
+        manifest: &AppliedManifest,
+        match_by: Option<&crd::WaitObjectMatchRefSpec>,
+        conditions: &[WaitCondition],
+    ) -> Self {
+        let mut selectors = Vec::new();
+
+        let match_name = match_by.and_then(|m| m.match_name).unwrap_or(true);
+        let match_namespace = match_by.and_then(|m| m.match_namespace).unwrap_or(true);
+
+        if match_name {
+            selectors.push(ObjectSelector::Name(manifest.name.clone()));
+        }
+        if match_namespace {
+            if let Some(namespace) = manifest.namespace.clone() {
+                selectors.push(ObjectSelector::Namespace(namespace));
+            }
+        }
+
+        let label_keys: HashSet<_> = match_by
+            .and_then(|m| m.labels.as_ref())
+            .map(|labels| labels.iter().cloned().collect())
+            .unwrap_or_default();
+        let labels: HashMap<String, String> = manifest
+            .labels
+            .iter()
+            .filter(|(key, _)| label_keys.contains(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if !labels.is_empty() {
+            selectors.push(ObjectSelector::Labels(labels));
+        }
+
+        let annotation_keys: HashSet<_> = match_by
+            .and_then(|m| m.annotations.as_ref())
+            .map(|annotations| annotations.iter().cloned().collect())
+            .unwrap_or_default();
+        let annotations: HashMap<String, String> = manifest
+            .annotations
+            .iter()
+            .filter(|(key, _)| annotation_keys.contains(*key))
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        if !annotations.is_empty() {
+            selectors.push(ObjectSelector::Annotations(annotations));
+        }
+
+        if let Some(additional) = match_by.and_then(|m| m.additional_filters.as_ref()) {
+            selectors.extend(additional.iter().flat_map(convert_selector));
+        }
+
+        Self {
+            gvk: manifest.gvk.clone(),
+            selectors,
+            conditions: conditions.to_vec(),
+        }
+    }
+
+    /// Returns `true` if the object matches all of this target's selectors.
+    pub(crate) fn matches(&self, obj: &DynamicObject) -> bool {
+        self.selectors.iter().all(|selector| selector.matches(obj))
+    }
+}
+
+impl ObjectSelector {
+    /// Returns `true` if the object matches this selector.
+    pub(crate) fn matches(&self, obj: &DynamicObject) -> bool {
+        match self {
+            ObjectSelector::Name(name) => obj.metadata.name.as_deref() == Some(name.as_str()),
+            ObjectSelector::Namespace(ns) => obj.metadata.namespace.as_deref() == Some(ns.as_str()),
+            ObjectSelector::Labels(labels) => labels.iter().all(|(k, v)| {
+                obj.metadata
+                    .labels
+                    .as_ref()
+                    .map(|l| l.get(k) == Some(v))
+                    .unwrap_or(false)
+            }),
+            ObjectSelector::LabelSelector(req) => label_selector_matches(req, obj),
+            ObjectSelector::Annotations(annotations) => annotations.iter().all(|(k, v)| {
+                obj.metadata
+                    .annotations
+                    .as_ref()
+                    .map(|a| a.get(k) == Some(v))
+                    .unwrap_or(false)
+            }),
+        }
+    }
+}
+
+fn label_selector_matches(req: &LabelSelectorRequirement, obj: &DynamicObject) -> bool {
+    let labels = obj.metadata.labels.as_ref();
+    let values = req.values.as_deref().unwrap_or_default();
+    match req.operator.as_str() {
+        "In" => values
+            .iter()
+            .any(|v| labels.map(|l| l.get(&req.key) == Some(v)).unwrap_or(false)),
+        "NotIn" => labels
+            .map(|l| l.get(&req.key).map(|v| !values.contains(v)).unwrap_or(true))
+            .unwrap_or(true),
+        "Exists" => labels.map(|l| l.contains_key(&req.key)).unwrap_or(false),
+        "DoesNotExist" => labels.map(|l| !l.contains_key(&req.key)).unwrap_or(true),
+        _ => false,
     }
 }
 

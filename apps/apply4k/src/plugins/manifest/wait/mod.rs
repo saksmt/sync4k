@@ -37,6 +37,8 @@ pub enum Error {
     },
     #[snafu(display("Referenced path has no applied manifests: {path}"))]
     UnresolvedReferencePath { path: String, backtrace: Backtrace },
+    #[snafu(display("Referenced path has applied manifests but none matched the filters: {path}"))]
+    FilteredReferencePath { path: String, backtrace: Backtrace },
     #[snafu(display("Failed to parse JSONPath expression {expression}: {source:?}"))]
     InvalidJsonPath {
         source: jsonpath_rust::JsonPathParserError,
@@ -173,7 +175,7 @@ impl WaitPlugin<'_> {
         timeout: Duration,
         targets: Vec<model::WaitTarget>,
     ) -> Result<(), Error> {
-        let groups = group_targets(&targets);
+        let groups = GroupKey::targets(targets);
         let pending: Arc<tokio::sync::Mutex<HashMap<GroupKey, Vec<PendingTarget>>>> =
             Arc::new(tokio::sync::Mutex::new(
                 groups
@@ -301,16 +303,24 @@ impl WaitPlugin<'_> {
         let conditions = model::convert_conditions(&reference.wait_for)?;
 
         let history_entries: Vec<_> = self.history.get_all(&resolved_path).collect();
+
+        if history_entries.is_empty() {
+            return error::UnresolvedReferencePath {
+                path: String::from(resolved_path.clone()),
+            }
+            .fail();
+        }
+
         let matched: Vec<_> = history_entries
             .iter()
             .flat_map(|manifests| manifests.iter())
             .filter(|manifest| manifest_matches(manifest, filters))
-            .map(|manifest| build_target_from_manifest(manifest, match_by, &conditions))
+            .map(|manifest| model::WaitTarget::from_manifest(manifest, match_by, &conditions))
             .collect();
 
         if matched.is_empty() {
-            return error::UnresolvedReferencePath {
-                path: resolved_path_to_string(&resolved_path),
+            return error::FilteredReferencePath {
+                path: String::from(resolved_path.clone()),
             }
             .fail();
         }
@@ -325,26 +335,33 @@ struct GroupKey {
     namespace: Option<String>,
 }
 
-fn group_key(target: &model::WaitTarget) -> GroupKey {
-    let namespace = target.selectors.iter().find_map(|selector| match selector {
-        model::ObjectSelector::Namespace(ns) => Some(ns.clone()),
-        _ => None,
-    });
-    GroupKey {
-        gvk: target.gvk.clone(),
-        namespace,
+impl GroupKey {
+    fn namespace_from(target: &model::WaitTarget) -> Option<String> {
+        target.selectors.iter().find_map(|selector| match selector {
+            model::ObjectSelector::Namespace(ns) => Some(ns.clone()),
+            _ => None,
+        })
+    }
+
+    fn targets(targets: Vec<model::WaitTarget>) -> HashMap<GroupKey, Vec<model::WaitTarget>> {
+        let mut groups: HashMap<GroupKey, Vec<model::WaitTarget>> = HashMap::new();
+        for target in targets {
+            groups
+                .entry(GroupKey::from(&target))
+                .or_default()
+                .push(target);
+        }
+        groups
     }
 }
 
-fn group_targets(targets: &[model::WaitTarget]) -> HashMap<GroupKey, Vec<model::WaitTarget>> {
-    let mut groups: HashMap<GroupKey, Vec<model::WaitTarget>> = HashMap::new();
-    for target in targets {
-        groups
-            .entry(group_key(target))
-            .or_default()
-            .push(target.clone());
+impl From<&model::WaitTarget> for GroupKey {
+    fn from(target: &model::WaitTarget) -> Self {
+        Self {
+            gvk: target.gvk.clone(),
+            namespace: GroupKey::namespace_from(target),
+        }
     }
-    groups
 }
 
 fn update_group(
@@ -369,7 +386,7 @@ fn update_group(
 
     let mut i = 0;
     while i < group.len() {
-        if target_matches_object(&group[i].target, obj) {
+        if group[i].target.matches(obj) {
             if exists {
                 group[i].matching_objects.insert(name.to_string());
                 group[i].last_state = Some(obj.clone());
@@ -392,46 +409,6 @@ fn update_group(
             }
         }
         i += 1;
-    }
-}
-
-fn target_matches_object(target: &model::WaitTarget, obj: &DynamicObject) -> bool {
-    target.selectors.iter().all(|selector| match selector {
-        model::ObjectSelector::Name(name) => obj.metadata.name.as_deref() == Some(name.as_str()),
-        model::ObjectSelector::Namespace(ns) => {
-            obj.metadata.namespace.as_deref() == Some(ns.as_str())
-        }
-        model::ObjectSelector::Labels(labels) => labels.iter().all(|(k, v)| {
-            obj.metadata
-                .labels
-                .as_ref()
-                .map(|l| l.get(k) == Some(v))
-                .unwrap_or(false)
-        }),
-        model::ObjectSelector::LabelSelector(req) => label_selector_matches_object(req, obj),
-        model::ObjectSelector::Annotations(annotations) => annotations.iter().all(|(k, v)| {
-            obj.metadata
-                .annotations
-                .as_ref()
-                .map(|a| a.get(k) == Some(v))
-                .unwrap_or(false)
-        }),
-    })
-}
-
-fn label_selector_matches_object(req: &LabelSelectorRequirement, obj: &DynamicObject) -> bool {
-    let labels = obj.metadata.labels.as_ref();
-    let values = req.values.as_deref().unwrap_or_default();
-    match req.operator.as_str() {
-        "In" => values
-            .iter()
-            .any(|v| labels.map(|l| l.get(&req.key) == Some(v)).unwrap_or(false)),
-        "NotIn" => labels
-            .map(|l| l.get(&req.key).map(|v| !values.contains(v)).unwrap_or(true))
-            .unwrap_or(true),
-        "Exists" => labels.map(|l| l.contains_key(&req.key)).unwrap_or(false),
-        "DoesNotExist" => labels.map(|l| !l.contains_key(&req.key)).unwrap_or(true),
-        _ => false,
     }
 }
 
@@ -606,71 +583,6 @@ impl WatchDriver for FakeWatchDriver {
     }
 }
 
-fn build_target_from_manifest(
-    manifest: &AppliedManifest,
-    match_by: Option<&crd::WaitObjectMatchRefSpec>,
-    conditions: &[model::WaitCondition],
-) -> model::WaitTarget {
-    let mut selectors = Vec::new();
-
-    let match_name = match_by.and_then(|m| m.match_name).unwrap_or(true);
-    let match_namespace = match_by.and_then(|m| m.match_namespace).unwrap_or(true);
-
-    if match_name {
-        selectors.push(model::ObjectSelector::Name(manifest.name.clone()));
-    }
-    if match_namespace {
-        if let Some(namespace) = manifest.namespace.clone() {
-            selectors.push(model::ObjectSelector::Namespace(namespace));
-        }
-    }
-
-    // Only emit a label selector when at least one requested key exists on the
-    // manifest. If `match_by.labels` requests keys the manifest does not have,
-    // those keys are silently omitted; when none remain, no label selector is
-    // produced. This keeps generated selectors from matching every object in the
-    // API because of an empty label map.
-    let label_keys: HashSet<_> = match_by
-        .and_then(|m| m.labels.as_ref())
-        .map(|labels| labels.iter().cloned().collect())
-        .unwrap_or_default();
-    let labels: HashMap<String, String> = manifest
-        .labels
-        .iter()
-        .filter(|(key, _)| label_keys.contains(*key))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    if !labels.is_empty() {
-        selectors.push(model::ObjectSelector::Labels(labels));
-    }
-
-    // Same silent-omission rule as labels: absent annotation keys are dropped,
-    // and if nothing remains no annotation selector is generated.
-    let annotation_keys: HashSet<_> = match_by
-        .and_then(|m| m.annotations.as_ref())
-        .map(|annotations| annotations.iter().cloned().collect())
-        .unwrap_or_default();
-    let annotations: HashMap<String, String> = manifest
-        .annotations
-        .iter()
-        .filter(|(key, _)| annotation_keys.contains(*key))
-        .map(|(key, value)| (key.clone(), value.clone()))
-        .collect();
-    if !annotations.is_empty() {
-        selectors.push(model::ObjectSelector::Annotations(annotations));
-    }
-
-    if let Some(additional) = match_by.and_then(|m| m.additional_filters.as_ref()) {
-        selectors.extend(additional.iter().flat_map(model::convert_selector));
-    }
-
-    model::WaitTarget {
-        gvk: manifest.gvk.clone(),
-        selectors,
-        conditions: conditions.to_vec(),
-    }
-}
-
 fn manifest_matches(manifest: &AppliedManifest, filters: &[crd::ObjectSelector]) -> bool {
     filters
         .iter()
@@ -717,21 +629,18 @@ fn manifest_matches_filter(manifest: &AppliedManifest, filter: &crd::ObjectSelec
 }
 
 fn gvk_matches(manifest: &AppliedManifest, api_version: &str, kind: &str) -> bool {
-    let (group, version) = parse_api_version(api_version);
-    manifest.gvk.group == group && manifest.gvk.version == version && manifest.gvk.kind == kind
+    api_version_of(&manifest.gvk) == api_version && manifest.gvk.kind == kind
 }
 
 fn api_version_matches(manifest: &AppliedManifest, api_version: &str) -> bool {
-    let (group, version) = parse_api_version(api_version);
-    manifest.gvk.group == group && manifest.gvk.version == version
+    api_version_of(&manifest.gvk) == api_version
 }
 
-fn parse_api_version(api_version: &str) -> (String, String) {
-    let mut parts = api_version.splitn(2, '/');
-    let first = parts.next().unwrap_or("");
-    match parts.next() {
-        Some(version) => (first.to_string(), version.to_string()),
-        None => (String::new(), first.to_string()),
+fn api_version_of(gvk: &kube::api::GroupVersionKind) -> String {
+    if gvk.group.is_empty() {
+        gvk.version.clone()
+    } else {
+        format!("{}/{}", gvk.group, gvk.version)
     }
 }
 
@@ -753,14 +662,6 @@ fn label_selector_matches(
         "DoesNotExist" => !manifest.labels.contains_key(&requirement.key),
         _ => false,
     }
-}
-
-fn resolved_path_to_string(path: &ResolvedPath) -> String {
-    path.0
-        .iter()
-        .map(|element| element.0.as_str())
-        .collect::<Vec<_>>()
-        .join("/")
 }
 
 #[allow(dead_code)]

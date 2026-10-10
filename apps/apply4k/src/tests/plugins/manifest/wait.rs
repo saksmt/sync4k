@@ -1025,7 +1025,7 @@ spec:
     let result = model::from_crd(&plugin, &wait_path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
-        Err(crate::plugins::manifest::wait::Error::UnresolvedReferencePath { .. })
+        Err(crate::plugins::manifest::wait::Error::FilteredReferencePath { .. })
     ));
 }
 

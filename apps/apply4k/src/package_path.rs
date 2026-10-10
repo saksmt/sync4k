@@ -21,6 +21,16 @@ impl ResolvedPath {
     }
 }
 
+impl From<ResolvedPath> for String {
+    fn from(path: ResolvedPath) -> String {
+        path.0
+            .into_iter()
+            .map(|element| element.0)
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct PathBuilder(pub(crate) std::collections::LinkedList<ResolvedPathElement>);
 
