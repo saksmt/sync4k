@@ -92,16 +92,9 @@ impl ManifestPlugin for WaitPlugin<'_> {
             return Ok(Vec::default());
         }
 
-        // `Timeout` deserializes via `try_from = "&str"`, which
-        // `serde_json::from_value` cannot satisfy for owned strings. Parse from
-        // a JSON string so the deserializer can borrow the timeout value.
-        let raw_json = serde_json::to_string(&manifest.raw_object)
-            .map_err(ParseDynamicObjectError::from)
-            .context(error::Parse {
-                source_document_name: manifest.source_document_name.clone(),
-            })?;
-        let wait_cr = serde_json::from_str::<crd::Wait>(&raw_json)
-            .map_err(ParseDynamicObjectError::from)
+        let wait_cr = manifest
+            .raw_object
+            .try_parse::<crd::Wait>()
             .context(error::Parse {
                 source_document_name: manifest.source_document_name.clone(),
             })?

@@ -54,9 +54,20 @@ impl PathBuilder {
 
 /// Reference to a file or package relative to the current file being applied
 /// Absolute paths are not allowed
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
-#[serde(try_from = "&str", into = "String")]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, JsonSchema)]
+#[serde(into = "String")]
+#[schemars(with = "String")]
 pub struct RelativePath(pub(crate) Vec<RelativePathElement>);
+
+impl<'de> Deserialize<'de> for RelativePath {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let s = String::deserialize(deserializer)?;
+        RelativePath::parse(&s).map_err(serde::de::Error::custom)
+    }
+}
 
 impl RelativePath {
     pub fn parse(str: &str) -> Result<RelativePath, String> {
@@ -95,9 +106,9 @@ impl TryFrom<&str> for RelativePath {
     }
 }
 
-impl Into<String> for RelativePath {
-    fn into(self) -> String {
-        self.0
+impl From<RelativePath> for String {
+    fn from(path: RelativePath) -> String {
+        path.0
             .iter()
             .map(|element| match element {
                 RelativePathElement::Element(s) => s.clone(),

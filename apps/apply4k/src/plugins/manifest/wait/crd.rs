@@ -21,8 +21,17 @@ static GVK: std::sync::LazyLock<kube::api::GroupVersionKind> =
 #[kube(group = "client.sync4k", version = "v1", kind = "Wait")]
 #[serde(rename_all = "camelCase")]
 pub struct WaitSpec {
+    #[serde(deserialize_with = "deserialize_timeout")]
     pub timeout: Timeout,
     pub objects: WaitObjects,
+}
+
+fn deserialize_timeout<'de, D>(deserializer: D) -> Result<Timeout, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let s = String::deserialize(deserializer)?;
+    Timeout::try_from(s.as_str()).map_err(serde::de::Error::custom)
 }
 
 /// Wrapper around `Vec<WaitObjectSpec>` so that externally-tagged enum variants

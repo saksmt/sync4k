@@ -5,6 +5,7 @@ use crate::package_path::{ResolvedPath, ResolvedPathElement};
 use crate::plugins::manifest::ManifestPlugin;
 use crate::plugins::manifest::wait::WaitPlugin;
 use crate::tests::integration::envtest::EnvTest;
+use crate::tests::util::patience::PatienceConfig;
 use kube::api::{Api, DynamicObject, GroupVersionKind, Patch, PatchParams};
 use kube::discovery::Scope;
 use serde::Deserialize;
@@ -107,6 +108,7 @@ fn wait_manifest(yaml: &str) -> KubeObject {
 
 #[tokio::test]
 async fn wait_for_deployment_present() {
+    let patience = PatienceConfig::new();
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
@@ -141,14 +143,14 @@ spec:
     );
     apply_object(ns.client(), &api_definitions, &deployment).await;
 
-    let wait = wait_manifest(
+    let wait = wait_manifest(&format!(
         r#"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
   name: wait-for-deploy
 spec:
-  timeout: 30s
+  timeout: {}
   objects:
     - resource:
         apiResource:
@@ -161,7 +163,8 @@ spec:
         waitFor:
           - presence: present
 "#,
-    );
+        patience.wait_timeout_string()
+    ));
 
     let result = plugin
         .apply(
@@ -174,6 +177,7 @@ spec:
 
 #[tokio::test]
 async fn wait_for_pod_status_condition() {
+    let patience = PatienceConfig::new();
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
@@ -200,14 +204,14 @@ spec:
     );
     apply_object(ns.client(), &api_definitions, &pod).await;
 
-    let wait = wait_manifest(
+    let wait = wait_manifest(&format!(
         r#"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
   name: wait-for-pod-ready
 spec:
-  timeout: 30s
+  timeout: {}
   objects:
     - resource:
         apiResource:
@@ -220,7 +224,8 @@ spec:
         waitFor:
           - statusCondition: Ready
 "#,
-    );
+        patience.wait_timeout_string()
+    ));
 
     let wait_future = plugin.apply(
         wait,
@@ -229,7 +234,7 @@ spec:
 
     let patch_future = async {
         // Give the watcher a moment to start before updating status.
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(patience.status_patch_delay()).await;
         patch_status(
             ns.client(),
             &api_definitions,
@@ -244,7 +249,7 @@ spec:
     };
 
     let (result, ()) = tokio::time::timeout(
-        Duration::from_secs(10),
+        patience.guard_timeout(),
         futures::future::join(wait_future, patch_future),
     )
     .await
@@ -257,6 +262,7 @@ spec:
 
 #[tokio::test]
 async fn wait_for_jsonpath_truthy() {
+    let patience = PatienceConfig::new();
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
@@ -279,14 +285,14 @@ metadata:
     );
     apply_object(ns.client(), &api_definitions, &configmap).await;
 
-    let wait = wait_manifest(
+    let wait = wait_manifest(&format!(
         r#"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
   name: wait-for-configmap-data
 spec:
-  timeout: 30s
+  timeout: {}
   objects:
     - resource:
         apiResource:
@@ -300,7 +306,8 @@ spec:
           - jsonPath:
               expression: ".data.foo"
 "#,
-    );
+        patience.wait_timeout_string()
+    ));
 
     let wait_future = plugin.apply(
         wait,
@@ -308,7 +315,7 @@ spec:
     );
 
     let patch_future = async {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep(patience.status_patch_delay()).await;
         let updated_configmap = parse_kube_object(
             r#"
 apiVersion: v1
@@ -323,7 +330,7 @@ data:
     };
 
     let (result, ()) = tokio::time::timeout(
-        Duration::from_secs(10),
+        patience.guard_timeout(),
         futures::future::join(wait_future, patch_future),
     )
     .await
@@ -336,6 +343,7 @@ data:
 
 #[tokio::test]
 async fn wait_times_out_when_condition_never_met() {
+    let patience = PatienceConfig::new();
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
@@ -348,14 +356,15 @@ async fn wait_times_out_when_condition_never_met() {
     let history = History::new();
     let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
 
-    let wait = wait_manifest(
+    let timeout = patience.wait_timeout();
+    let wait = wait_manifest(&format!(
         r#"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
   name: wait-timeout
 spec:
-  timeout: 2s
+  timeout: {}
   objects:
     - resource:
         apiResource:
@@ -368,7 +377,8 @@ spec:
         waitFor:
           - statusCondition: Ready
 "#,
-    );
+        patience.wait_timeout_string()
+    ));
 
     let start = tokio::time::Instant::now();
     let result = plugin
@@ -387,13 +397,14 @@ spec:
         "expected Timeout error, got {result:?}"
     );
     assert!(
-        elapsed >= Duration::from_secs(2),
+        elapsed >= timeout,
         "expected to wait at least the timeout duration: {elapsed:?}"
     );
 }
 
 #[tokio::test]
 async fn wait_package_reference_for_applied_object() {
+    let patience = PatienceConfig::new();
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
@@ -438,21 +449,22 @@ spec:
 
     let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
 
-    let wait = wait_manifest(
+    let wait = wait_manifest(&format!(
         r#"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
   name: wait-for-ref
 spec:
-  timeout: 30s
+  timeout: {}
   objects:
     - packageReference:
         source: ./base.yaml
         waitFor:
           - presence: present
 "#,
-    );
+        patience.wait_timeout_string()
+    ));
 
     let result = plugin
         .apply(
