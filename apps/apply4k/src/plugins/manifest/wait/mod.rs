@@ -1,5 +1,5 @@
 use crate::api_definitions::ApiDefinitions;
-use crate::history::{AppliedManifest, History};
+use crate::history::History;
 use crate::k8s_parse::KubeObject;
 use crate::package_path::ResolvedPath;
 use crate::plugins::configurable::NoConfig;
@@ -7,12 +7,10 @@ use crate::plugins::manifest::ManifestPlugin;
 use async_trait::async_trait;
 use backtrace::Backtrace;
 use futures::TryStreamExt;
-use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
 use kube::api::DynamicObject;
-use kube::core::dynamic::ParseDynamicObjectError;
 use snafu::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 pub mod crd;
@@ -25,7 +23,7 @@ pub(crate) mod model;
 pub enum Error {
     #[snafu(display("Failed to parse wait manifest in {source_document_name}: {source:?}"))]
     Parse {
-        source: ParseDynamicObjectError,
+        source: kube::core::dynamic::ParseDynamicObjectError,
         backtrace: Backtrace,
         source_document_name: String,
     },
@@ -102,7 +100,7 @@ impl ManifestPlugin for WaitPlugin<'_> {
             .objects
             .0
             .iter()
-            .map(|spec| model::from_crd(self, &manifest_file_path, spec))
+            .map(|spec| model::WaitTarget::from_crd(self.history, &manifest_file_path, spec))
             .collect::<Result<Vec<_>, _>>()?
             .into_iter()
             .flatten()
@@ -133,6 +131,10 @@ impl<'a> WaitPlugin<'a> {
         driver: Arc<dyn driver::WatchDriver + 'a>,
     ) -> WaitPlugin<'a> {
         WaitPlugin { driver, history }
+    }
+
+    pub(crate) fn history(&self) -> &'a History {
+        self.history
     }
 }
 
@@ -174,54 +176,6 @@ impl WaitPlugin<'_> {
             .fail()
         }
     }
-
-    /// Materialize a `PackageReference` target into concrete `WaitTarget`
-    /// objects by resolving the referenced path against the current manifest's
-    /// resolved path and reading already-applied manifests from `History`.
-    #[allow(dead_code)]
-    fn materialize(
-        &self,
-        this_manifest_path: &ResolvedPath,
-        reference: &crd::WaitPackageReference,
-    ) -> Result<Vec<model::WaitTarget>, Error> {
-        let (target_path, match_by, manifest_filters) = match &reference.source {
-            crd::WaitObjectRefSpec::Manifest(path) => (path, None, None),
-            crd::WaitObjectRefSpec::Configured {
-                package,
-                match_by,
-                manifest_filters,
-            } => (package, match_by.as_ref(), manifest_filters.as_deref()),
-        };
-
-        let resolved_path = this_manifest_path.resolve(target_path);
-        let filters = manifest_filters.unwrap_or_default();
-        let conditions = model::convert_conditions(&reference.wait_for)?;
-
-        let history_entries: Vec<_> = self.history.get_all(&resolved_path).collect();
-
-        if history_entries.is_empty() {
-            return error::UnresolvedReferencePath {
-                path: String::from(resolved_path.clone()),
-            }
-            .fail();
-        }
-
-        let matched: Vec<_> = history_entries
-            .iter()
-            .flat_map(|manifests| manifests.iter())
-            .filter(|manifest| manifest_matches(manifest, filters))
-            .map(|manifest| model::WaitTarget::from_manifest(manifest, match_by, &conditions))
-            .collect();
-
-        if matched.is_empty() {
-            return error::FilteredReferencePath {
-                path: String::from(resolved_path.clone()),
-            }
-            .fail();
-        }
-
-        Ok(matched)
-    }
 }
 
 #[derive(Debug, Clone, Hash, Eq, PartialEq)]
@@ -261,7 +215,7 @@ impl From<&model::WaitTarget> for GroupKey {
 
 struct TrackedTarget {
     target: model::WaitTarget,
-    matching_objects: HashSet<String>,
+    matching_objects: Mutex<HashSet<String>>,
 }
 
 async fn watch_group<'a>(
@@ -279,7 +233,7 @@ async fn watch_group<'a>(
         .into_iter()
         .map(|target| TrackedTarget {
             target,
-            matching_objects: HashSet::new(),
+            matching_objects: Mutex::new(HashSet::new()),
         })
         .collect();
 
@@ -320,108 +274,22 @@ fn update_group(
     };
     let name = obj.metadata.name.as_deref().unwrap_or("");
 
-    let mut i = 0;
-    while i < group.len() {
-        if group[i].target.matches(obj) {
-            if exists {
-                group[i].matching_objects.insert(name.to_string());
-                if group[i].target.evaluate(Some(obj)) == model::EvaluationResult::Success {
-                    group.remove(i);
-                    continue;
-                }
-            } else {
-                let had_any = !group[i].matching_objects.is_empty();
-                group[i].matching_objects.remove(name);
-                if had_any
-                    && group[i].matching_objects.is_empty()
-                    && group[i].target.evaluate(None) == model::EvaluationResult::Success
-                {
-                    group.remove(i);
-                    continue;
-                }
-            }
+    group.retain(|tracked| {
+        if !tracked.target.matches(obj) {
+            return true;
         }
-        i += 1;
-    }
-}
 
-fn manifest_matches(manifest: &AppliedManifest, filters: &[crd::ObjectSelector]) -> bool {
-    filters
-        .iter()
-        .all(|filter| manifest_matches_filter(manifest, filter))
-}
+        let mut matching_objects = tracked.matching_objects.lock().unwrap();
 
-fn manifest_matches_filter(manifest: &AppliedManifest, filter: &crd::ObjectSelector) -> bool {
-    match filter {
-        crd::ObjectSelector::ByNamespacedName {
-            api_version,
-            kind,
-            name,
-            namespace,
-        } => {
-            gvk_matches(manifest, api_version, kind)
-                && manifest.name == *name
-                && manifest.namespace.as_deref() == Some(namespace)
+        if exists {
+            matching_objects.insert(name.to_string());
+            tracked.target.evaluate(Some(obj)) != model::EvaluationResult::Success
+        } else {
+            let had_any = !matching_objects.is_empty();
+            matching_objects.remove(name);
+            !(had_any
+                && matching_objects.is_empty()
+                && tracked.target.evaluate(None) == model::EvaluationResult::Success)
         }
-        crd::ObjectSelector::ByName {
-            api_version,
-            kind,
-            name,
-        } => gvk_matches(manifest, api_version, kind) && manifest.name == *name,
-        crd::ObjectSelector::GroupVersionKind { api_version, kind } => {
-            gvk_matches(manifest, api_version, kind)
-        }
-        crd::ObjectSelector::Kind { kind } => manifest.gvk.kind == *kind,
-        crd::ObjectSelector::ApiVersion { api_version } => {
-            api_version_matches(manifest, api_version)
-        }
-        crd::ObjectSelector::Labels { labels } => labels
-            .iter()
-            .all(|(key, value)| manifest.labels.get(key).map(String::as_str) == Some(value)),
-        crd::ObjectSelector::LabelSelector { label_selector } => {
-            label_selector_matches(manifest, label_selector)
-        }
-        crd::ObjectSelector::Annotations { annotations } => annotations
-            .iter()
-            .all(|(key, value)| manifest.annotations.get(key).map(String::as_str) == Some(value)),
-        crd::ObjectSelector::InNamespace { namespace } => {
-            manifest.namespace.as_deref() == Some(namespace)
-        }
-    }
-}
-
-fn gvk_matches(manifest: &AppliedManifest, api_version: &str, kind: &str) -> bool {
-    api_version_of(&manifest.gvk) == api_version && manifest.gvk.kind == kind
-}
-
-fn api_version_matches(manifest: &AppliedManifest, api_version: &str) -> bool {
-    api_version_of(&manifest.gvk) == api_version
-}
-
-fn api_version_of(gvk: &kube::api::GroupVersionKind) -> String {
-    if gvk.group.is_empty() {
-        gvk.version.clone()
-    } else {
-        format!("{}/{}", gvk.group, gvk.version)
-    }
-}
-
-fn label_selector_matches(
-    manifest: &AppliedManifest,
-    requirement: &LabelSelectorRequirement,
-) -> bool {
-    let values = requirement.values.as_deref().unwrap_or_default();
-    match requirement.operator.as_str() {
-        "In" => values
-            .iter()
-            .any(|value| manifest.labels.get(&requirement.key).map(String::as_str) == Some(value)),
-        "NotIn" => manifest
-            .labels
-            .get(&requirement.key)
-            .map(|value| !values.contains(value))
-            .unwrap_or(true),
-        "Exists" => manifest.labels.contains_key(&requirement.key),
-        "DoesNotExist" => !manifest.labels.contains_key(&requirement.key),
-        _ => false,
-    }
+    });
 }

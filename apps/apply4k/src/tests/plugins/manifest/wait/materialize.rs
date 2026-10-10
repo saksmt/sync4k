@@ -51,7 +51,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -61,17 +61,17 @@ spec:
     assert_eq!(targets.len(), 1);
     let target = &targets[0];
     assert_eq!(
-        target.gvk,
+        target.gvk(),
         GroupVersionKind::gvk("apps", "v1", "Deployment")
     );
     assert!(
         target
-            .selectors
+            .selectors()
             .contains(&model::ObjectSelector::Name("my-deploy".to_string()))
     );
     assert!(
         target
-            .selectors
+            .selectors()
             .contains(&model::ObjectSelector::Namespace("default".to_string()))
     );
     assert!(target.is_metadata_only());
@@ -131,7 +131,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -142,18 +142,18 @@ spec:
     for target in &targets {
         assert!(
             !target
-                .selectors
+                .selectors()
                 .iter()
                 .any(|s| matches!(s, model::ObjectSelector::Name(_)))
         );
         assert!(
             !target
-                .selectors
+                .selectors()
                 .iter()
                 .any(|s| matches!(s, model::ObjectSelector::Namespace(_)))
         );
         let labels = target
-            .selectors
+            .selectors()
             .iter()
             .find_map(|s| match s {
                 model::ObjectSelector::Labels(labels) => Some(labels),
@@ -165,7 +165,7 @@ spec:
             Some(&"apply4k".to_string())
         );
         let annotations = target
-            .selectors
+            .selectors()
             .iter()
             .find_map(|s| match s {
                 model::ObjectSelector::Annotations(annotations) => Some(annotations),
@@ -229,7 +229,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -238,12 +238,12 @@ spec:
 
     assert_eq!(targets.len(), 1);
     assert_eq!(
-        targets[0].gvk,
+        targets[0].gvk(),
         GroupVersionKind::gvk("apps", "v1", "Deployment")
     );
     assert!(
         targets[0]
-            .selectors
+            .selectors()
             .contains(&model::ObjectSelector::Name("my-deploy".to_string()))
     );
 }
@@ -270,7 +270,7 @@ spec:
 "#,
     );
 
-    let result = model::from_crd(&plugin, &wait_path, &wait.spec.objects.0[0]);
+    let result = model::WaitTarget::from_crd(plugin.history(), &wait_path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
         Err(crate::plugins::manifest::wait::Error::UnresolvedReferencePath { .. })
@@ -345,7 +345,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -354,15 +354,15 @@ spec:
 
     assert_eq!(targets.len(), 2);
     assert!(targets.iter().any(|t| {
-        t.selectors
+        t.selectors()
             .contains(&model::ObjectSelector::Name("parent-deploy".to_string()))
     }));
     assert!(targets.iter().any(|t| {
-        t.selectors
+        t.selectors()
             .contains(&model::ObjectSelector::Name("child-config".to_string()))
     }));
     assert!(!targets.iter().any(|t| {
-        t.selectors
+        t.selectors()
             .contains(&model::ObjectSelector::Name("sibling-secret".to_string()))
     }));
 }
@@ -405,7 +405,7 @@ spec:
 "#,
     );
 
-    let result = model::from_crd(&plugin, &wait_path, &wait.spec.objects.0[0]);
+    let result = model::WaitTarget::from_crd(plugin.history(), &wait_path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
         Err(crate::plugins::manifest::wait::Error::FilteredReferencePath { .. })
@@ -451,7 +451,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -461,7 +461,7 @@ spec:
     assert_eq!(targets.len(), 1);
     assert!(
         !targets[0]
-            .selectors
+            .selectors()
             .iter()
             .any(|s| matches!(s, model::ObjectSelector::Namespace(_)))
     );
@@ -519,7 +519,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::from_crd(&plugin, &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -529,13 +529,13 @@ spec:
     assert_eq!(targets.len(), 1);
     assert!(
         !targets[0]
-            .selectors
+            .selectors()
             .iter()
             .any(|s| matches!(s, model::ObjectSelector::Labels(_)))
     );
     assert!(
         !targets[0]
-            .selectors
+            .selectors()
             .iter()
             .any(|s| matches!(s, model::ObjectSelector::Annotations(_)))
     );

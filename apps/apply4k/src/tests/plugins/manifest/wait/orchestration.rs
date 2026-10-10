@@ -104,7 +104,7 @@ spec:
         Err(Error::Timeout { pending, .. }) => {
             assert_eq!(pending.len(), 1);
             assert!(pending.iter().any(|p| {
-                p.selectors
+                p.selectors()
                     .iter()
                     .any(|s| matches!(s, ObjectSelector::Name(n) if n == "missing-deploy"))
             }));
@@ -154,7 +154,7 @@ spec:
             assert_eq!(pending.len(), 1);
             assert!(
                 pending[0]
-                    .selectors
+                    .selectors()
                     .iter()
                     .any(|s| matches!(s, ObjectSelector::Name(n) if n == "my-deploy"))
             );
@@ -264,22 +264,22 @@ async fn orchestration_multiple_groups_concurrently() {
     let configmap_gvk = GroupVersionKind::gvk("", "v1", "ConfigMap");
 
     let targets = vec![
-        WaitTarget {
-            gvk: deployment_gvk.clone(),
-            selectors: vec![
+        WaitTarget::new(
+            deployment_gvk.clone(),
+            vec![
                 ObjectSelector::Namespace("default".to_string()),
                 ObjectSelector::Name("deploy-a".to_string()),
             ],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
-        WaitTarget {
-            gvk: configmap_gvk.clone(),
-            selectors: vec![
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
+        WaitTarget::new(
+            configmap_gvk.clone(),
+            vec![
                 ObjectSelector::Namespace("default".to_string()),
                 ObjectSelector::Name("cm-a".to_string()),
             ],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
     ];
 
     let mut streams = HashMap::new();
@@ -306,22 +306,22 @@ async fn orchestration_fail_fast_across_groups() {
     let configmap_gvk = GroupVersionKind::gvk("", "v1", "ConfigMap");
 
     let targets = vec![
-        WaitTarget {
-            gvk: deployment_gvk.clone(),
-            selectors: vec![
+        WaitTarget::new(
+            deployment_gvk.clone(),
+            vec![
                 ObjectSelector::Namespace("default".to_string()),
                 ObjectSelector::Name("deploy-a".to_string()),
             ],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
-        WaitTarget {
-            gvk: configmap_gvk.clone(),
-            selectors: vec![
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
+        WaitTarget::new(
+            configmap_gvk.clone(),
+            vec![
                 ObjectSelector::Namespace("default".to_string()),
                 ObjectSelector::Name("cm-a".to_string()),
             ],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
     ];
 
     let mut streams = HashMap::new();
@@ -390,7 +390,7 @@ spec:
         Err(Error::StreamClosed { pending, .. }) => {
             assert_eq!(pending.len(), 1);
             assert!(pending.iter().any(|p| {
-                p.selectors
+                p.selectors()
                     .iter()
                     .any(|s| matches!(s, ObjectSelector::Name(n) if n == "my-deploy"))
             }));

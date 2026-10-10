@@ -101,24 +101,24 @@ fn annotations_match(
 
 #[test]
 fn watcher_classification_metadata_only_for_presence() {
-    let target = WaitTarget {
-        gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-        selectors: vec![],
-        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-    };
+    let target = WaitTarget::new(
+        GroupVersionKind::gvk("apps", "v1", "Deployment"),
+        vec![],
+        vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+    );
 
     assert!(target.is_metadata_only());
 }
 
 #[test]
 fn watcher_classification_full_object_for_status_condition() {
-    let target = WaitTarget {
-        gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-        selectors: vec![],
-        conditions: vec![WaitConditionKind::StatusCondition(StatusCondition::Type(
+    let target = WaitTarget::new(
+        GroupVersionKind::gvk("apps", "v1", "Deployment"),
+        vec![],
+        vec![WaitConditionKind::StatusCondition(StatusCondition::Type(
             "Ready".to_string(),
         ))],
-    };
+    );
 
     assert!(!target.is_metadata_only());
 }
@@ -126,28 +126,28 @@ fn watcher_classification_full_object_for_status_condition() {
 #[test]
 fn watcher_classification_full_object_for_json_path() {
     let path = JsonPath::try_from(".status.phase").unwrap();
-    let target = WaitTarget {
-        gvk: GroupVersionKind::gvk("", "v1", "Pod"),
-        selectors: vec![],
-        conditions: vec![WaitConditionKind::JsonPath(JsonPathCondition {
+    let target = WaitTarget::new(
+        GroupVersionKind::gvk("", "v1", "Pod"),
+        vec![],
+        vec![WaitConditionKind::JsonPath(JsonPathCondition {
             expression: ".status.phase".to_string(),
             path,
         })],
-    };
+    );
 
     assert!(!target.is_metadata_only());
 }
 
 #[test]
 fn watcher_classification_full_object_for_mixed_conditions() {
-    let target = WaitTarget {
-        gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-        selectors: vec![],
-        conditions: vec![
+    let target = WaitTarget::new(
+        GroupVersionKind::gvk("apps", "v1", "Deployment"),
+        vec![],
+        vec![
             WaitConditionKind::Presence(PresenceCondition::Present),
             WaitConditionKind::StatusCondition(StatusCondition::Type("Ready".to_string())),
         ],
-    };
+    );
 
     assert!(!target.is_metadata_only());
 }
@@ -292,13 +292,13 @@ fn annotation_filter_filters_out_wrong_value() {
 
 #[test]
 fn group_watcher_config_single_name_emits_equality_field_selector() {
-    let targets = vec![WaitTarget {
-        gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-        selectors: vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
+    let targets = vec![WaitTarget::new(
+        GroupVersionKind::gvk("apps", "v1", "Deployment"),
+        vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
             "my-deploy".to_string(),
         )],
-        conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-    }];
+        vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+    )];
     let config = build_group_watcher_config(&targets);
     assert_eq!(
         config.field_selector,
@@ -310,20 +310,20 @@ fn group_watcher_config_single_name_emits_equality_field_selector() {
 #[test]
 fn group_watcher_config_multiple_names_omits_field_selector() {
     let targets = vec![
-        WaitTarget {
-            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-            selectors: vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
+        WaitTarget::new(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
                 "deploy-a".to_string(),
             )],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
-        WaitTarget {
-            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-            selectors: vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
+        WaitTarget::new(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
                 "deploy-b".to_string(),
             )],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
     ];
     let config = build_group_watcher_config(&targets);
     assert_eq!(config.field_selector, None);
@@ -333,23 +333,23 @@ fn group_watcher_config_multiple_names_omits_field_selector() {
 #[test]
 fn group_watcher_config_mixed_name_and_unnamed_omits_field_selector() {
     let targets = vec![
-        WaitTarget {
-            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-            selectors: vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
+        WaitTarget::new(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            vec![crate::plugins::manifest::wait::model::ObjectSelector::Name(
                 "deploy-a".to_string(),
             )],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
-        WaitTarget {
-            gvk: GroupVersionKind::gvk("apps", "v1", "Deployment"),
-            selectors: vec![
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
+        WaitTarget::new(
+            GroupVersionKind::gvk("apps", "v1", "Deployment"),
+            vec![
                 crate::plugins::manifest::wait::model::ObjectSelector::Labels(HashMap::from([(
                     "app".to_string(),
                     "my-app".to_string(),
                 )])),
             ],
-            conditions: vec![WaitConditionKind::Presence(PresenceCondition::Present)],
-        },
+            vec![WaitConditionKind::Presence(PresenceCondition::Present)],
+        ),
     ];
     let config = build_group_watcher_config(&targets);
     assert_eq!(config.field_selector, None);

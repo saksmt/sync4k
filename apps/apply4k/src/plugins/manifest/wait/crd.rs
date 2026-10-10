@@ -64,7 +64,9 @@ pub enum WaitObjectSpec {
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitResource {
-    pub api_resource: Gvk,
+    #[serde(deserialize_with = "deserialize_gvk")]
+    #[schemars(schema_with = "gvk_schema")]
+    pub api_resource: kube::core::gvk::GroupVersionKind,
     pub selectors: Vec<ObjectSelector>,
     pub wait_for: Vec<WaitTarget>,
 }
@@ -99,7 +101,9 @@ pub enum StatusConditionSpec {
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PerResourceStatusConditionSpec {
-    pub resource_type: Gvk,
+    #[serde(deserialize_with = "deserialize_gvk")]
+    #[schemars(schema_with = "gvk_schema")]
+    pub resource_type: kube::core::gvk::GroupVersionKind,
     pub required_value: String,
 }
 
@@ -109,11 +113,49 @@ pub struct JsonPathSpec {
     pub expression: String,
 }
 
+/// Private helper for deserializing the YAML `apiVersion` + `kind` form into
+/// `kube::core::gvk::GroupVersionKind`.
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct Gvk {
-    pub api_version: Option<String>,
-    pub kind: String,
+struct Gvk {
+    #[serde(default)]
+    api_version: Option<String>,
+    kind: String,
+}
+
+fn deserialize_gvk<'de, D>(deserializer: D) -> Result<kube::core::gvk::GroupVersionKind, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let gvk = Gvk::deserialize(deserializer)?;
+    Ok(to_kube_gvk(&gvk))
+}
+
+fn to_kube_gvk(gvk: &Gvk) -> kube::core::gvk::GroupVersionKind {
+    let (group, version) = gvk.api_version.as_deref().map_or_else(
+        || (String::new(), "v1".to_string()),
+        |api_version| {
+            let mut parts = api_version.splitn(2, '/');
+            let first = parts.next().unwrap_or("");
+            match parts.next() {
+                Some(version) => (first.to_string(), version.to_string()),
+                None => (String::new(), first.to_string()),
+            }
+        },
+    );
+
+    kube::core::gvk::GroupVersionKind::gvk(&group, &version, &gvk.kind)
+}
+
+fn gvk_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({
+        "type": "object",
+        "required": ["kind"],
+        "properties": {
+            "apiVersion": { "type": "string" },
+            "kind": { "type": "string" }
+        }
+    })
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]

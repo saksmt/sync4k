@@ -31,10 +31,9 @@ spec:
     };
 
     assert_eq!(resource.api_resource.kind, "Deployment");
-    assert_eq!(
-        resource.api_resource.api_version.as_deref(),
-        Some("apps/v1")
-    );
+    assert_eq!(resource.api_resource.group, "apps");
+    assert_eq!(resource.api_resource.version, "v1");
+    assert_eq!(resource.api_resource.api_version(), "apps/v1");
     assert_eq!(resource.selectors.len(), 1);
     assert!(matches!(
         resource.selectors[0],
@@ -93,10 +92,9 @@ spec:
     };
     assert_eq!(overrides.len(), 1);
     assert_eq!(overrides[0].resource_type.kind, "Pod");
-    assert_eq!(
-        overrides[0].resource_type.api_version.as_deref(),
-        Some("v1")
-    );
+    assert_eq!(overrides[0].resource_type.group, "");
+    assert_eq!(overrides[0].resource_type.version, "v1");
+    assert_eq!(overrides[0].resource_type.api_version(), "v1");
     assert_eq!(overrides[0].required_value, "Ready");
 }
 
@@ -345,17 +343,17 @@ spec:
     let target = &targets[0];
     assert!(target.is_metadata_only());
     assert_eq!(
-        target.gvk,
+        target.gvk(),
         GroupVersionKind::gvk("apps", "v1", "Deployment")
     );
-    assert_eq!(target.selectors.len(), 1);
+    assert_eq!(target.selectors().len(), 1);
     assert!(matches!(
-        target.selectors[0],
+        target.selectors()[0],
         model::ObjectSelector::Namespace(ref ns) if ns == "default"
     ));
-    assert_eq!(target.conditions.len(), 1);
+    assert_eq!(target.conditions().len(), 1);
     assert!(matches!(
-        target.conditions[0],
+        target.conditions()[0],
         model::WaitConditionKind::Presence(model::PresenceCondition::Present)
     ));
 }
@@ -388,17 +386,17 @@ spec:
     let target = &targets[0];
     assert!(!target.is_metadata_only());
     assert_eq!(
-        target.gvk,
+        target.gvk(),
         GroupVersionKind::gvk("apps", "v1", "Deployment")
     );
-    assert_eq!(target.selectors.len(), 1);
+    assert_eq!(target.selectors().len(), 1);
     assert!(matches!(
-        target.selectors[0],
+        target.selectors()[0],
         model::ObjectSelector::Name(ref name) if name == "my-deploy"
     ));
-    assert_eq!(target.conditions.len(), 1);
+    assert_eq!(target.conditions().len(), 1);
     assert!(matches!(
-        target.conditions[0],
+        target.conditions()[0],
         model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
     ));
 }
@@ -427,11 +425,11 @@ spec:
     assert_eq!(targets.len(), 1);
     let target = &targets[0];
     assert!(!target.is_metadata_only());
-    assert_eq!(target.gvk, GroupVersionKind::gvk("", "v1", "ConfigMap"));
-    assert!(target.selectors.is_empty());
-    assert_eq!(target.conditions.len(), 1);
+    assert_eq!(target.gvk(), GroupVersionKind::gvk("", "v1", "ConfigMap"));
+    assert!(target.selectors().is_empty());
+    assert_eq!(target.conditions().len(), 1);
     assert!(matches!(
-        target.conditions[0],
+        target.conditions()[0],
         model::WaitConditionKind::JsonPath(model::JsonPathCondition { ref expression, .. }) if expression == ".data.foo"
     ));
 }
@@ -465,15 +463,15 @@ spec:
     assert_eq!(targets.len(), 1);
     let target = &targets[0];
     assert!(!target.is_metadata_only());
-    assert_eq!(target.gvk, GroupVersionKind::gvk("", "v1", "Pod"));
-    assert_eq!(target.selectors.len(), 2);
-    assert_eq!(target.conditions.len(), 2);
+    assert_eq!(target.gvk(), GroupVersionKind::gvk("", "v1", "Pod"));
+    assert_eq!(target.selectors().len(), 2);
+    assert_eq!(target.conditions().len(), 2);
     assert!(matches!(
-        target.conditions[0],
+        target.conditions()[0],
         model::WaitConditionKind::Presence(model::PresenceCondition::Present)
     ));
     assert!(matches!(
-        target.conditions[1],
+        target.conditions()[1],
         model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
     ));
 }
@@ -541,12 +539,12 @@ spec:
     let target = &targets[0];
     assert!(target.is_metadata_only());
     assert_eq!(
-        target.gvk,
+        target.gvk(),
         GroupVersionKind::gvk("apps", "v1", "Deployment")
     );
-    assert_eq!(target.conditions.len(), 1);
+    assert_eq!(target.conditions().len(), 1);
     assert!(matches!(
-        target.conditions[0],
+        target.conditions()[0],
         model::WaitConditionKind::Presence(model::PresenceCondition::Present)
     ));
 }
@@ -580,7 +578,7 @@ spec:
     let path = crate::package_path::ResolvedPath(vec![crate::package_path::ResolvedPathElement(
         "wait".to_string(),
     )]);
-    let result = model::from_crd(&plugin, &path, &wait.spec.objects.0[0]);
+    let result = model::WaitTarget::from_crd(plugin.history(), &path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
         Err(crate::plugins::manifest::wait::Error::InvalidJsonPath { .. })

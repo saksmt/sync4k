@@ -6,6 +6,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::LabelSelectorRequirement;
 use kube::api::DynamicObject;
 use kube::runtime::WatchStreamExt;
 use snafu::IntoError;
+use std::collections::HashSet;
 use std::pin::Pin;
 
 #[async_trait]
@@ -35,6 +36,21 @@ impl<'a> KubeWatchDriver<'a> {
     pub(crate) fn new(kube: kube::Client, discovery: &'a ApiDefinitions) -> Self {
         Self { kube, discovery }
     }
+
+    fn build_api(
+        &self,
+        api_resource: &kube::api::ApiResource,
+        scope: kube::discovery::Scope,
+        namespace: Option<&str>,
+    ) -> kube::api::Api<DynamicObject> {
+        match (scope, namespace) {
+            (kube::discovery::Scope::Cluster, _) => {
+                kube::api::Api::all_with(self.kube.clone(), api_resource)
+            }
+            (_, Some(ns)) => kube::api::Api::namespaced_with(self.kube.clone(), ns, api_resource),
+            (_, None) => kube::api::Api::default_namespaced_with(self.kube.clone(), api_resource),
+        }
+    }
 }
 
 #[async_trait]
@@ -57,7 +73,7 @@ impl<'a> WatchDriver for KubeWatchDriver<'a> {
             crate::plugins::manifest::wait::error::Discovery { gvk: gvk.clone() }.build()
         })?;
 
-        let api = build_dynamic_api(self.kube.clone(), &api_resource, scope, namespace);
+        let api = self.build_api(&api_resource, scope, namespace);
         let config = build_group_watcher_config(targets);
 
         let metadata_only = targets.iter().all(|t| t.is_metadata_only());
@@ -90,33 +106,20 @@ impl<'a> WatchDriver for KubeWatchDriver<'a> {
     }
 }
 
-fn build_dynamic_api(
-    client: kube::Client,
-    api_resource: &kube::api::ApiResource,
-    scope: kube::discovery::Scope,
-    namespace: Option<&str>,
-) -> kube::api::Api<DynamicObject> {
-    match (scope, namespace) {
-        (kube::discovery::Scope::Cluster, _) => kube::api::Api::all_with(client, api_resource),
-        (_, Some(ns)) => kube::api::Api::namespaced_with(client, ns, api_resource),
-        (_, None) => kube::api::Api::default_namespaced_with(client, api_resource),
-    }
-}
-
 pub(crate) fn build_group_watcher_config(
     targets: &[model::WaitTarget],
 ) -> kube::runtime::watcher::Config {
     let mut config = kube::runtime::watcher::Config::default();
-    let mut label_parts = Vec::new();
-    let mut names = Vec::new();
-    let mut targets_with_name = 0;
+    let mut label_parts = HashSet::new();
+    let mut names = HashSet::new();
+    let mut no_nameless_targets = true;
 
     for target in targets {
         let mut has_name = false;
         for selector in &target.selectors {
             match selector {
                 model::ObjectSelector::Name(name) => {
-                    names.push(name.clone());
+                    names.insert(name.clone());
                     has_name = true;
                 }
                 model::ObjectSelector::Namespace(_) => {
@@ -130,12 +133,12 @@ pub(crate) fn build_group_watcher_config(
                         .collect::<Vec<_>>()
                         .join(",");
                     if !part.is_empty() {
-                        label_parts.push(part);
+                        label_parts.insert(part);
                     }
                 }
                 model::ObjectSelector::LabelSelector(req) => {
                     if let Some(part) = convert_label_selector_requirement(req) {
-                        label_parts.push(part);
+                        label_parts.insert(part);
                     }
                 }
                 model::ObjectSelector::Annotations(_) => {
@@ -145,23 +148,22 @@ pub(crate) fn build_group_watcher_config(
                 }
             }
         }
-        if has_name {
-            targets_with_name += 1;
+        if !has_name {
+            no_nameless_targets = false;
         }
     }
 
     if !label_parts.is_empty() {
-        config = config.labels(&label_parts.join(","));
+        config = config.labels(&label_parts.into_iter().collect::<Vec<_>>().join(","));
     }
 
     // Kubernetes field selectors only support equality and inequality on
     // `metadata.name`. Emit a server-side name filter only when every target in
     // the group watches the exact same single name; otherwise filter names
     // client-side in the group task loop.
-    let all_have_name = targets_with_name == targets.len();
-    let all_same_name = names.windows(2).all(|window| window[0] == window[1]);
-    if all_have_name && !names.is_empty() && all_same_name {
-        config = config.fields(&format!("metadata.name={}", names[0]));
+    if names.len() == 1 && no_nameless_targets {
+        let name = names.into_iter().next().expect("checked names.len() == 1");
+        config = config.fields(&format!("metadata.name={name}"));
     }
 
     config
