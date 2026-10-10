@@ -59,12 +59,12 @@ pub enum Error {
     Timeout {
         timeout: Duration,
         pending_count: usize,
-        pending: Vec<PendingTarget>,
+        pending: Vec<model::WaitTarget>,
         backtrace: Backtrace,
     },
     #[snafu(display("Watcher stream closed before all targets were satisfied"))]
     StreamClosed {
-        pending: Vec<PendingTarget>,
+        pending: Vec<model::WaitTarget>,
         backtrace: Backtrace,
     },
     #[snafu(display("Internal wait plugin error: {message}"))]
@@ -72,16 +72,6 @@ pub enum Error {
         message: String,
         backtrace: Backtrace,
     },
-}
-
-/// A wait target that has not yet been satisfied, together with the most
-/// recent object state observed for it (if any).
-#[derive(Debug, Clone)]
-#[allow(dead_code)]
-pub struct PendingTarget {
-    pub(crate) target: model::WaitTarget,
-    pub last_state: Option<DynamicObject>,
-    pub(crate) matching_objects: HashSet<String>,
 }
 
 #[derive(Clone)]
@@ -167,116 +157,40 @@ impl<'a> WaitPlugin<'a> {
 
 #[allow(dead_code)]
 impl WaitPlugin<'_> {
-    /// Wait until every resolved target satisfies its conditions, running one
-    /// watcher per `(GVK, namespace)` group concurrently under a single
-    /// timeout.
+    /// Wait until every resolved target satisfies its conditions.
+    ///
+    /// Targets are grouped by `(GVK, namespace)` and each group is watched in
+    /// its own task with the same deadline. The task returns any targets that
+    /// were not satisfied; if any group times out or its stream closes early,
+    /// the still-pending targets are reported in the error.
     pub(crate) async fn wait_all(
         &self,
         timeout: Duration,
         targets: Vec<model::WaitTarget>,
     ) -> Result<(), Error> {
+        let deadline = tokio::time::Instant::now() + timeout;
         let groups = GroupKey::targets(targets);
-        let pending: Arc<tokio::sync::Mutex<HashMap<GroupKey, Vec<PendingTarget>>>> =
-            Arc::new(tokio::sync::Mutex::new(
-                groups
-                    .into_iter()
-                    .map(|(key, group_targets)| {
-                        (
-                            key,
-                            group_targets
-                                .into_iter()
-                                .map(|target| PendingTarget {
-                                    target,
-                                    last_state: None,
-                                    matching_objects: HashSet::new(),
-                                })
-                                .collect(),
-                        )
-                    })
-                    .collect(),
-            ));
 
-        let driver = &*self.driver;
-        let tasks: Vec<_> = {
-            let guard = pending.lock().await;
-            guard
-                .keys()
-                .cloned()
-                .map(|key| {
-                    let pending = Arc::clone(&pending);
-                    async move {
-                        let group_targets = {
-                            let guard = pending.lock().await;
-                            guard
-                                .get(&key)
-                                .ok_or_else(|| {
-                                    error::Internal {
-                                        message: format!("wait group for {key:?} not found"),
-                                    }
-                                    .build()
-                                })?
-                                .iter()
-                                .map(|p| p.target.clone())
-                                .collect::<Vec<_>>()
-                        };
+        let tasks = groups.into_iter().map(|(key, group_targets)| {
+            let driver = Arc::clone(&self.driver);
+            async move { watch_group(&key, group_targets, driver, deadline).await }
+        });
 
-                        let mut stream = driver
-                            .watch_group(&key.gvk, key.namespace.as_deref(), &group_targets)
-                            .await?;
+        let unfulfilled: Vec<model::WaitTarget> = futures::future::try_join_all(tasks)
+            .await?
+            .into_iter()
+            .flatten()
+            .collect();
 
-                        loop {
-                            match stream.try_next().await? {
-                                Some(event) => {
-                                    let mut guard = pending.lock().await;
-                                    let group = guard.get_mut(&key).ok_or_else(|| {
-                                        error::Internal {
-                                            message: format!(
-                                                "wait group for {key:?} disappeared during watch"
-                                            ),
-                                        }
-                                        .build()
-                                    })?;
-                                    update_group(group, Some(&event));
-                                    if group.is_empty() {
-                                        guard.remove(&key);
-                                        return Ok(());
-                                    }
-                                }
-                                None => {
-                                    let guard = pending.lock().await;
-                                    let group = guard.get(&key).ok_or_else(|| {
-                                        error::Internal {
-                                            message: format!(
-                                                "wait group for {key:?} disappeared during watch"
-                                            ),
-                                        }
-                                        .build()
-                                    })?;
-                                    let pending_targets = group.clone();
-                                    return error::StreamClosed {
-                                        pending: pending_targets,
-                                    }
-                                    .fail();
-                                }
-                            }
-                        }
-                    }
-                })
-                .collect()
-        };
-
-        match tokio::time::timeout(timeout, futures::future::try_join_all(tasks)).await {
-            Ok(Ok(_)) => Ok(()),
-            Ok(Err(e)) => Err(e),
-            Err(_) => {
-                let remaining: Vec<_> = pending.lock().await.values().flatten().cloned().collect();
-                error::Timeout {
-                    timeout,
-                    pending_count: remaining.len(),
-                    pending: remaining,
-                }
-                .fail()
+        if unfulfilled.is_empty() {
+            Ok(())
+        } else {
+            error::Timeout {
+                timeout,
+                pending_count: unfulfilled.len(),
+                pending: unfulfilled,
             }
+            .fail()
         }
     }
 
@@ -364,14 +278,55 @@ impl From<&model::WaitTarget> for GroupKey {
     }
 }
 
-fn update_group(
-    group: &mut Vec<PendingTarget>,
-    event: Option<&kube::runtime::watcher::Event<DynamicObject>>,
-) {
-    let Some(event) = event else {
-        return;
+struct TrackedTarget {
+    target: model::WaitTarget,
+    matching_objects: HashSet<String>,
+}
+
+async fn watch_group<'a>(
+    key: &GroupKey,
+    targets: Vec<model::WaitTarget>,
+    driver: Arc<dyn WatchDriver + Send + Sync + 'a>,
+    deadline: tokio::time::Instant,
+) -> Result<Vec<model::WaitTarget>, Error> {
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let mut stream = driver
+        .watch_group(&key.gvk, key.namespace.as_deref(), &targets)
+        .await?;
+
+    let mut pending: Vec<TrackedTarget> = targets
+        .into_iter()
+        .map(|target| TrackedTarget {
+            target,
+            matching_objects: HashSet::new(),
+        })
+        .collect();
+
+    let watch = async {
+        while let Some(event) = stream.try_next().await? {
+            update_group(&mut pending, &event);
+            if pending.is_empty() {
+                return Ok::<_, Error>(());
+            }
+        }
+        let targets: Vec<_> = pending.iter().map(|t| t.target.clone()).collect();
+        error::StreamClosed { pending: targets }.fail()
     };
 
+    match tokio::time::timeout(remaining, watch).await {
+        Ok(Ok(())) => Ok(Vec::new()),
+        Ok(Err(e)) => Err(e),
+        Err(_) => {
+            let targets: Vec<_> = pending.into_iter().map(|t| t.target).collect();
+            Ok(targets)
+        }
+    }
+}
+
+fn update_group(
+    group: &mut Vec<TrackedTarget>,
+    event: &kube::runtime::watcher::Event<DynamicObject>,
+) {
     let (obj, exists) = match event {
         kube::runtime::watcher::Event::Apply(obj)
         | kube::runtime::watcher::Event::InitApply(obj) => (Some(obj), true),
@@ -389,22 +344,19 @@ fn update_group(
         if group[i].target.matches(obj) {
             if exists {
                 group[i].matching_objects.insert(name.to_string());
-                group[i].last_state = Some(obj.clone());
                 if group[i].target.evaluate(Some(obj)) == model::EvaluationResult::Success {
                     group.remove(i);
                     continue;
                 }
             } else {
-                // Track matching object names so that `Absent` conditions are
-                // only satisfied when no matching object remains.
                 let had_any = !group[i].matching_objects.is_empty();
                 group[i].matching_objects.remove(name);
-                if had_any && group[i].matching_objects.is_empty() {
-                    group[i].last_state = None;
-                    if group[i].target.evaluate(None) == model::EvaluationResult::Success {
-                        group.remove(i);
-                        continue;
-                    }
+                if had_any
+                    && group[i].matching_objects.is_empty()
+                    && group[i].target.evaluate(None) == model::EvaluationResult::Success
+                {
+                    group.remove(i);
+                    continue;
                 }
             }
         }

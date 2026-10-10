@@ -1718,8 +1718,7 @@ spec:
         Err(Error::Timeout { pending, .. }) => {
             assert_eq!(pending.len(), 1);
             assert!(pending.iter().any(|p| {
-                p.target
-                    .selectors
+                p.selectors
                     .iter()
                     .any(|s| matches!(s, model::ObjectSelector::Name(n) if n == "missing-deploy"))
             }));
@@ -1767,7 +1766,12 @@ spec:
     match result {
         Err(Error::Timeout { pending, .. }) => {
             assert_eq!(pending.len(), 1);
-            assert!(pending[0].last_state.is_some());
+            assert!(
+                pending[0]
+                    .selectors
+                    .iter()
+                    .any(|s| matches!(s, model::ObjectSelector::Name(n) if n == "my-deploy"))
+            );
         }
         other => panic!("expected Timeout error, got {other:?}"),
     }
@@ -2014,8 +2018,7 @@ spec:
         Err(Error::StreamClosed { pending, .. }) => {
             assert_eq!(pending.len(), 1);
             assert!(pending.iter().any(|p| {
-                p.target
-                    .selectors
+                p.selectors
                     .iter()
                     .any(|s| matches!(s, model::ObjectSelector::Name(n) if n == "my-deploy"))
             }));
