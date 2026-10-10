@@ -7,9 +7,11 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 
+#[allow(dead_code)]
 pub fn gvk() -> &'static kube::api::GroupVersionKind {
     &GVK
 }
+#[allow(dead_code)]
 static GVK: std::sync::LazyLock<kube::api::GroupVersionKind> =
     std::sync::LazyLock::new(|| kube::api::GroupVersionKind {
         group: Wait::api_resource().group,
@@ -62,7 +64,7 @@ pub enum WaitObjectSpec {
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitResource {
-    pub api_resource: GVK,
+    pub api_resource: Gvk,
     pub selectors: Vec<ObjectSelector>,
     pub wait_for: Vec<WaitTarget>,
 }
@@ -97,7 +99,7 @@ pub enum StatusConditionSpec {
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PerResourceStatusConditionSpec {
-    pub resource_type: GVK,
+    pub resource_type: Gvk,
     pub required_value: String,
 }
 
@@ -109,7 +111,7 @@ pub struct JsonPathSpec {
 
 #[derive(Deserialize, Serialize, Clone, Debug, JsonSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct GVK {
+pub struct Gvk {
     pub api_version: Option<String>,
     pub kind: String,
 }

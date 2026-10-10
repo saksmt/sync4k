@@ -1,3 +1,4 @@
+use crate::api_definitions::ApiDefinitions;
 use k8s_openapi::NamespaceResourceScope;
 use k8s_openapi::api::core::v1::Namespace;
 use kube::api::{Api, ListParams};
@@ -13,6 +14,7 @@ use tokio::sync::{OnceCell, RwLock, RwLockReadGuard};
 use tokio::time::{sleep, timeout};
 
 static SHARED: OnceCell<RwLock<EnvTest>> = OnceCell::const_new();
+static API_DEFINITIONS: OnceCell<ApiDefinitions> = OnceCell::const_new();
 static NS_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub mod lifecycle;
@@ -178,6 +180,35 @@ impl EnvTest {
         let client = Client::try_from(config).expect("failed to build namespaced client");
 
         Ok(TestNamespace { client, name })
+    }
+
+    /// Returns a shared, lazily-initialized `ApiDefinitions` cache.
+    ///
+    /// Discovery is performed once per envtest control plane and polled until
+    /// common built-in APIs (e.g. `apps/v1 Deployment`) are visible. Reusing the
+    /// same cache across concurrent tests avoids races between parallel discovery
+    /// requests.
+    pub async fn api_definitions(&self) -> &'static ApiDefinitions {
+        API_DEFINITIONS
+            .get_or_init(|| async {
+                let defs = ApiDefinitions::new();
+                timeout(Duration::from_secs(30), async {
+                    loop {
+                        if defs.init_from_k8s(self.client()).await.is_ok() {
+                            let deployment =
+                                kube::core::gvk::GroupVersionKind::gvk("apps", "v1", "Deployment");
+                            if defs.resolve_gvk(&deployment).await.is_some() {
+                                return;
+                            }
+                        }
+                        sleep(Duration::from_millis(200)).await;
+                    }
+                })
+                .await
+                .expect("discovery did not become ready in time");
+                defs
+            })
+            .await
     }
 }
 

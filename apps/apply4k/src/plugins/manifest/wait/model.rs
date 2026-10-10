@@ -10,10 +10,10 @@ use std::collections::{HashMap, HashSet};
 
 /// A fully resolved wait target, ready for evaluation against cluster objects.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct WaitTarget {
-    pub gvk: GroupVersionKind,
-    pub selectors: Vec<ObjectSelector>,
-    pub conditions: Vec<WaitConditionKind>,
+pub struct WaitTarget {
+    pub(crate) gvk: GroupVersionKind,
+    pub(crate) selectors: Vec<ObjectSelector>,
+    pub(crate) conditions: Vec<WaitConditionKind>,
 }
 
 impl WaitTarget {
@@ -59,6 +59,7 @@ impl WaitTarget {
         if match_name {
             selectors.push(ObjectSelector::Name(manifest.name.clone()));
         }
+        #[allow(clippy::collapsible_if)]
         if match_namespace {
             if let Some(namespace) = manifest.namespace.clone() {
                 selectors.push(ObjectSelector::Namespace(namespace));
@@ -421,7 +422,7 @@ pub(crate) fn convert_conditions(
     Ok(result)
 }
 
-fn to_kube_gvk(crd_gvk: &crd::GVK) -> GroupVersionKind {
+fn to_kube_gvk(crd_gvk: &crd::Gvk) -> GroupVersionKind {
     let (group, version) = crd_gvk.api_version.as_deref().map_or_else(
         || (String::new(), "v1".to_string()),
         |api_version| {

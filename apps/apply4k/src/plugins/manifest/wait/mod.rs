@@ -21,12 +21,8 @@ pub(crate) mod model;
 
 #[derive(Debug, Snafu)]
 #[snafu(module, context(suffix(false)))]
+#[allow(dead_code)]
 pub enum Error {
-    #[snafu(display("Kube API error: {source:?}"))]
-    KubeApi {
-        source: kube::Error,
-        backtrace: Backtrace,
-    },
     #[snafu(display("Failed to parse wait manifest in {source_document_name}: {source:?}"))]
     Parse {
         source: ParseDynamicObjectError,
@@ -130,6 +126,7 @@ impl<'a> WaitPlugin<'a> {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 impl<'a> WaitPlugin<'a> {
     pub(crate) fn new_with_driver(
         history: &'a History,

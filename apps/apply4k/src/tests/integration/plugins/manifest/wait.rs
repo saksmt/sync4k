@@ -39,11 +39,24 @@ fn build_api(
     }
 }
 
+async fn resolve_gvk_with_retry(
+    api_definitions: &ApiDefinitions,
+    gvk: &GroupVersionKind,
+) -> (kube::api::ApiResource, Scope) {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Some(resource) = api_definitions.resolve_gvk(gvk).await {
+                return resource;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .expect("GVK should be discovered")
+}
+
 async fn apply_object(client: &kube::Client, api_definitions: &ApiDefinitions, obj: &KubeObject) {
-    let (api_resource, scope) = api_definitions
-        .resolve_gvk(&obj.gvk)
-        .await
-        .expect("GVK should be discovered");
+    let (api_resource, scope) = resolve_gvk_with_retry(api_definitions, &obj.gvk).await;
     let api = build_api(client.clone(), &api_resource, scope);
     let manifest_json = serde_json::to_value(&obj.raw_object).expect("manifest serializes");
     let name = obj
@@ -68,10 +81,7 @@ async fn patch_status(
     name: &str,
     status: serde_json::Value,
 ) {
-    let (api_resource, scope) = api_definitions
-        .resolve_gvk(gvk)
-        .await
-        .expect("GVK should be discovered");
+    let (api_resource, scope) = resolve_gvk_with_retry(api_definitions, gvk).await;
     let api = build_api(client.clone(), &api_resource, scope);
     api.patch_status(
         name,
@@ -112,11 +122,7 @@ async fn wait_for_deployment_present() {
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
-    let api_definitions = ApiDefinitions::new();
-    api_definitions
-        .init_from_k8s(ns.client().clone())
-        .await
-        .expect("init api definitions");
+    let api_definitions = env.api_definitions().await;
 
     let history = History::new();
     let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
@@ -181,11 +187,7 @@ async fn wait_for_pod_status_condition() {
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
-    let api_definitions = ApiDefinitions::new();
-    api_definitions
-        .init_from_k8s(ns.client().clone())
-        .await
-        .expect("init api definitions");
+    let api_definitions = env.api_definitions().await;
 
     let history = History::new();
     let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
@@ -266,11 +268,7 @@ async fn wait_for_jsonpath_truthy() {
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
-    let api_definitions = ApiDefinitions::new();
-    api_definitions
-        .init_from_k8s(ns.client().clone())
-        .await
-        .expect("init api definitions");
+    let api_definitions = env.api_definitions().await;
 
     let history = History::new();
     let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
@@ -347,11 +345,7 @@ async fn wait_times_out_when_condition_never_met() {
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
-    let api_definitions = ApiDefinitions::new();
-    api_definitions
-        .init_from_k8s(ns.client().clone())
-        .await
-        .expect("init api definitions");
+    let api_definitions = env.api_definitions().await;
 
     let history = History::new();
     let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
@@ -408,11 +402,7 @@ async fn wait_package_reference_for_applied_object() {
     let env = EnvTest::shared().await;
     let ns = env.namespace("wait").await.expect("create namespace");
 
-    let api_definitions = ApiDefinitions::new();
-    api_definitions
-        .init_from_k8s(ns.client().clone())
-        .await
-        .expect("init api definitions");
+    let api_definitions = env.api_definitions().await;
 
     let history = History::new();
 
