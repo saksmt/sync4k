@@ -208,6 +208,8 @@ Existing integration test modules:
 - `smoke` — envtest control-plane sanity check.
 - `plugins::manifest::wait` — end-to-end wait for presence, status conditions, JSONPath, timeouts, and `PackageReference`s.
 
+Integration-test timing can be scaled with `SYNC4K_TEST_WAIT_SCALE` (parsed by `tests::util::patience::PatienceConfig`). `EnvTest::api_definitions()` returns a shared, lazily initialized `ApiDefinitions` cache with polling to avoid discovery races under parallel tests.
+
 See `.agents/integration-testing.md` for how to write integration tests.
 
 ## Files agents should not touch
