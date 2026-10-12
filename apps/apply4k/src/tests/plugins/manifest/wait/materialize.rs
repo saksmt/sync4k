@@ -51,7 +51,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -131,7 +131,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -229,7 +229,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -270,7 +270,7 @@ spec:
 "#,
     );
 
-    let result = model::WaitTarget::from_crd(plugin.history(), &wait_path, &wait.spec.objects.0[0]);
+    let result = model::WaitTarget::from_crd(&history, &wait_path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
         Err(crate::plugins::manifest::wait::Error::UnresolvedReferencePath { .. })
@@ -345,7 +345,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -405,7 +405,7 @@ spec:
 "#,
     );
 
-    let result = model::WaitTarget::from_crd(plugin.history(), &wait_path, &wait.spec.objects.0[0]);
+    let result = model::WaitTarget::from_crd(&history, &wait_path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
         Err(crate::plugins::manifest::wait::Error::FilteredReferencePath { .. })
@@ -451,7 +451,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()
@@ -519,7 +519,7 @@ spec:
         .objects
         .0
         .iter()
-        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &wait_path, spec))
+        .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()

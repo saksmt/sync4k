@@ -30,7 +30,7 @@ fn targets_from_wait(yaml: &str) -> Vec<model::WaitTarget> {
         .objects
         .0
         .iter()
-        .map(|spec| model::WaitTarget::from_crd(plugin.history(), &path, spec))
+        .map(|spec| model::WaitTarget::from_crd(&history, &path, spec))
         .collect::<Result<Vec<_>, _>>()
         .expect("conversion should succeed")
         .into_iter()

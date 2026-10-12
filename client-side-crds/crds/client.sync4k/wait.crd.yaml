@@ -242,7 +242,6 @@ spec:
                                         resourceType:
                                           properties:
                                             apiVersion:
-                                              nullable: true
                                               type: string
                                             kind:
                                               type: string
@@ -266,7 +265,6 @@ spec:
                         apiResource:
                           properties:
                             apiVersion:
-                              nullable: true
                               type: string
                             kind:
                               type: string
@@ -374,7 +372,6 @@ spec:
                                         resourceType:
                                           properties:
                                             apiVersion:
-                                              nullable: true
                                               type: string
                                             kind:
                                               type: string

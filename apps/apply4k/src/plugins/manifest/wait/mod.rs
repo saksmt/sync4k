@@ -10,7 +10,7 @@ use futures::TryStreamExt;
 use kube::api::DynamicObject;
 use snafu::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub mod crd;
@@ -132,10 +132,6 @@ impl<'a> WaitPlugin<'a> {
     ) -> WaitPlugin<'a> {
         WaitPlugin { driver, history }
     }
-
-    pub(crate) fn history(&self) -> &'a History {
-        self.history
-    }
 }
 
 #[allow(dead_code)]
@@ -215,7 +211,7 @@ impl From<&model::WaitTarget> for GroupKey {
 
 struct TrackedTarget {
     target: model::WaitTarget,
-    matching_objects: Mutex<HashSet<String>>,
+    matching_objects: HashSet<String>,
 }
 
 async fn watch_group<'a>(
@@ -233,7 +229,7 @@ async fn watch_group<'a>(
         .into_iter()
         .map(|target| TrackedTarget {
             target,
-            matching_objects: Mutex::new(HashSet::new()),
+            matching_objects: HashSet::new(),
         })
         .collect();
 
@@ -274,21 +270,24 @@ fn update_group(
     };
     let name = obj.metadata.name.as_deref().unwrap_or("");
 
+    for tracked in group.iter_mut() {
+        if tracked.target.matches(obj) {
+            if exists {
+                tracked.matching_objects.insert(name.to_string());
+            } else {
+                tracked.matching_objects.remove(name);
+            }
+        }
+    }
+
     group.retain(|tracked| {
         if !tracked.target.matches(obj) {
             return true;
         }
-
-        let mut matching_objects = tracked.matching_objects.lock().unwrap();
-
         if exists {
-            matching_objects.insert(name.to_string());
             tracked.target.evaluate(Some(obj)) != model::EvaluationResult::Success
         } else {
-            let had_any = !matching_objects.is_empty();
-            matching_objects.remove(name);
-            !(had_any
-                && matching_objects.is_empty()
+            !(tracked.matching_objects.is_empty()
                 && tracked.target.evaluate(None) == model::EvaluationResult::Success)
         }
     });

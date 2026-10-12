@@ -578,7 +578,7 @@ spec:
     let path = crate::package_path::ResolvedPath(vec![crate::package_path::ResolvedPathElement(
         "wait".to_string(),
     )]);
-    let result = model::WaitTarget::from_crd(plugin.history(), &path, &wait.spec.objects.0[0]);
+    let result = model::WaitTarget::from_crd(&history, &path, &wait.spec.objects.0[0]);
     assert!(matches!(
         result,
         Err(crate::plugins::manifest::wait::Error::InvalidJsonPath { .. })
