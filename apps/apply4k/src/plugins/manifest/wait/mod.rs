@@ -258,7 +258,7 @@ fn update_group(
     group: &mut Vec<TrackedTarget>,
     event: &kube::runtime::watcher::Event<DynamicObject>,
 ) {
-    let (obj, exists) = match event {
+    let (obj, object_present) = match event {
         kube::runtime::watcher::Event::Apply(obj)
         | kube::runtime::watcher::Event::InitApply(obj) => (Some(obj), true),
         kube::runtime::watcher::Event::Delete(obj) => (Some(obj), false),
@@ -270,23 +270,15 @@ fn update_group(
     };
     let name = obj.metadata.name.as_deref().unwrap_or("");
 
-    for tracked in group.iter_mut() {
-        if tracked.target.matches(obj) {
-            if exists {
-                tracked.matching_objects.insert(name.to_string());
-            } else {
-                tracked.matching_objects.remove(name);
-            }
-        }
-    }
-
-    group.retain(|tracked| {
+    group.retain_mut(|tracked| {
         if !tracked.target.matches(obj) {
             return true;
         }
-        if exists {
+        if object_present {
+            tracked.matching_objects.insert(name.to_string());
             tracked.target.evaluate(Some(obj)) != model::EvaluationResult::Success
         } else {
+            tracked.matching_objects.remove(name);
             !(tracked.matching_objects.is_empty()
                 && tracked.target.evaluate(None) == model::EvaluationResult::Success)
         }
