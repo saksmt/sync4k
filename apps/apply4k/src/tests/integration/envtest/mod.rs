@@ -6,10 +6,10 @@ use kube::config::AuthInfo;
 use kube::{Client, Config, Resource};
 use std::net::{SocketAddr, TcpListener};
 use std::path::PathBuf;
+use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tempfile::TempDir;
-use tokio::process::{Child, Command};
 use tokio::sync::{OnceCell, RwLock, RwLockReadGuard};
 use tokio::time::{sleep, timeout};
 
@@ -81,6 +81,8 @@ impl EnvTest {
                  run `nix develop .#integration-tests`",
             );
 
+        let etcd = ChildGuard::new(etcd);
+
         wait_for_port(etcd_client_port).await;
 
         let cert_dir = TempDir::new().expect("failed to create cert temp dir");
@@ -121,6 +123,8 @@ impl EnvTest {
                  run `nix develop .#integration-tests`",
             );
 
+        let apiserver = ChildGuard::new(apiserver);
+
         wait_for_port(apiserver_port).await;
 
         let cluster_url = format!("https://127.0.0.1:{}", apiserver_port)
@@ -139,8 +143,8 @@ impl EnvTest {
         wait_for_apiserver_ready(&client).await;
 
         Self {
-            etcd,
-            apiserver,
+            etcd: etcd.into_inner(),
+            apiserver: apiserver.into_inner(),
             _etcd_dir: etcd_dir,
             _cert_dir: cert_dir,
             config,
@@ -214,8 +218,37 @@ impl EnvTest {
 
 impl Drop for EnvTest {
     fn drop(&mut self) {
-        let _ = self.apiserver.start_kill();
-        let _ = self.etcd.start_kill();
+        let _ = self.apiserver.kill();
+        let _ = self.etcd.kill();
+        let _ = self.apiserver.wait();
+        let _ = self.etcd.wait();
+    }
+}
+
+/// Kills and reaps a child process on drop unless disarmed via `into_inner`.
+///
+/// Guarantees `etcd` and `kube-apiserver` are cleaned up even when startup
+/// fails after spawning (e.g. a readiness wait times out and panics).
+struct ChildGuard {
+    child: Option<Child>,
+}
+
+impl ChildGuard {
+    fn new(child: Child) -> Self {
+        Self { child: Some(child) }
+    }
+
+    fn into_inner(mut self) -> Child {
+        self.child.take().expect("child guard already disarmed")
+    }
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
