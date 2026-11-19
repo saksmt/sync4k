@@ -23,11 +23,21 @@ impl FSPackage {
     }
 
     pub fn from_dir(dir: PathBuf) -> Self {
+        let options = match crate::package::config::load(&dir) {
+            Ok(options) => options,
+            Err(error) => {
+                tracing::warn!(
+                    "{error}; falling back to default package options for {}",
+                    dir.display()
+                );
+                meta::PackageOptions::default()
+            }
+        };
         Self {
             dir: dir.clone(),
             package_meta: PackageMeta {
                 name: dir.file_name().unwrap().to_str().unwrap().to_string(),
-                options: meta::PackageOptions::default(),
+                options,
             },
         }
     }

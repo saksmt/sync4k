@@ -27,6 +27,7 @@ tempfile.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-stream.workspace = true
+tracing.workspace = true
 tracing-subscriber.workspace = true
 xxhash-rust.workspace = true
 crossbeam-skiplist.workspace = true

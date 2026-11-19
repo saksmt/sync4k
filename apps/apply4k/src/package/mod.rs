@@ -1,6 +1,7 @@
 mod api;
 mod fs_impl;
 
+pub mod config;
 pub mod content;
 pub mod handler;
 pub mod meta;

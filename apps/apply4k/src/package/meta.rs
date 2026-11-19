@@ -8,7 +8,7 @@ pub struct PackageMeta {
 }
 
 // todo: force_apply for individual files(?) manifests(?)
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct PackageOptions {
     pub sort: SortOptions,
     pub parallel_by: Extractor,
@@ -43,7 +43,7 @@ impl Default for PackageOptions {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SortOptions {
     pub by: Extractor,
     pub ascending: bool,
@@ -51,11 +51,20 @@ pub struct SortOptions {
 }
 impl SortOptions {
     pub fn compare(&self, a: &str, b: &str) -> Ordering {
-        let result = self.by.compare_with_nulls(a, b, self.nulls_first);
-        if self.ascending {
-            result
+        // `nulls_first` fixes where unkeyed values sort regardless of `ascending`.
+        // When descending, flip it before the ascending comparison and then
+        // reverse the whole result: the reversal restores the configured null
+        // placement while flipping the keyed comparison.
+        let nulls_first = if self.ascending {
+            self.nulls_first
         } else {
-            result.reverse()
+            !self.nulls_first
+        };
+        let ordering = self.by.compare_with_nulls(a, b, nulls_first);
+        if self.ascending {
+            ordering
+        } else {
+            ordering.reverse()
         }
     }
 }
@@ -73,6 +82,15 @@ impl Default for SortOptions {
 pub enum Extractor {
     Alphabetical(Regex),
     Numeric(Regex),
+}
+impl PartialEq for Extractor {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Extractor::Alphabetical(a), Extractor::Alphabetical(b))
+            | (Extractor::Numeric(a), Extractor::Numeric(b)) => a.as_str() == b.as_str(),
+            _ => false,
+        }
+    }
 }
 impl Extractor {
     pub fn prefix(separator_regex: &str, numeric: bool) -> Result<Self, regex::Error> {
@@ -100,19 +118,22 @@ impl Extractor {
     }
 
     pub fn compare(&self, a: &str, b: &str) -> Ordering {
+        // Nulls first, ascending keys.
         self.compare_with_nulls(a, b, true)
     }
 
+    /// Compare `a` and `b` by extracted keys. `nulls_first` fixes the place of null
+    /// keys (missing, or unparseable for `Numeric`); keys always compare ascending.
     fn compare_with_nulls(&self, a: &str, b: &str, nulls_first: bool) -> Ordering {
         let a = self.extract_opt(a);
         let b = self.extract_opt(b);
 
         let (a, b) = match (a, b) {
             (Some(a), Some(b)) => (a, b),
-            (Some(_), None) if nulls_first => return Ordering::Less,
-            (Some(_), None) if !nulls_first => return Ordering::Greater,
-            (None, Some(_)) if nulls_first => return Ordering::Greater,
-            (None, Some(_)) if !nulls_first => return Ordering::Less,
+            (Some(_), None) if nulls_first => return Ordering::Greater,
+            (Some(_), None) if !nulls_first => return Ordering::Less,
+            (None, Some(_)) if nulls_first => return Ordering::Less,
+            (None, Some(_)) if !nulls_first => return Ordering::Greater,
             (None, None) => return Ordering::Equal,
             _ => unreachable!(),
         };
@@ -124,10 +145,10 @@ impl Extractor {
 
         match (a, b) {
             (Some(a), Some(b)) => a.cmp(&b),
-            (Some(_), None) if nulls_first => Ordering::Less,
-            (Some(_), None) if !nulls_first => Ordering::Greater,
-            (None, Some(_)) if nulls_first => Ordering::Greater,
-            (None, Some(_)) if !nulls_first => Ordering::Less,
+            (Some(_), None) if nulls_first => Ordering::Greater,
+            (Some(_), None) if !nulls_first => Ordering::Less,
+            (None, Some(_)) if nulls_first => Ordering::Less,
+            (None, Some(_)) if !nulls_first => Ordering::Greater,
             (None, None) => Ordering::Equal,
             _ => unreachable!("ordering invariant violated"),
         }
