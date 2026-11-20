@@ -83,7 +83,7 @@ impl ManifestPlugin for WaitPlugin<'_> {
         manifest_file_path: ResolvedPath,
     ) -> Result<Vec<KubeObject>, Self::Error> {
         if crd::gvk() != &manifest.gvk {
-            return Ok(Vec::default());
+            return Ok(vec![manifest]);
         }
 
         let wait_cr = manifest

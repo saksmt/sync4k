@@ -4,6 +4,7 @@ mod evaluate;
 mod materialize;
 mod orchestration;
 mod parse;
+mod pass_through;
 mod watcher;
 
 use crate::history::{AppliedManifest, History};
