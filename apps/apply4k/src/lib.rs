@@ -12,6 +12,7 @@ pub mod k8s_parse;
 pub mod package;
 pub mod package_path;
 pub mod plugins;
+pub mod service;
 pub mod util;
 
 #[cfg(test)]
