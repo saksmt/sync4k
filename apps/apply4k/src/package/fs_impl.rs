@@ -1,3 +1,4 @@
+use crate::package::config::PACKAGE_CONFIG_FILE;
 use crate::package::{Content, meta};
 use crate::package::{ContentBasedHandler, Error, Package, PackageMeta, package_default_open};
 
@@ -13,9 +14,24 @@ pub struct FSPackage {
     package_meta: PackageMeta,
 }
 impl FSPackage {
+    /// Builds a package from a user-supplied path. The path is resolved to an
+    /// absolute form first, so package roots and names always derive from a
+    /// real directory: bare relative files (`apply4k foo.yaml`) and dotted
+    /// segments (`./apply4k.conf`) can no longer produce empty or `.`
+    /// parents. A path that does not exist fails with the usual IO error
+    /// instead of being routed anywhere. A path pointing at an existing
+    /// package config file ([`PACKAGE_CONFIG_FILE`]) addresses the package
+    /// that contains it, so `apply4k ./apply4k.conf` applies the containing
+    /// directory.
     pub fn from(path: PathBuf) -> Result<Box<dyn Package>, Error> {
+        let path = std::fs::canonicalize(path)?;
         if path.is_dir() {
             Ok(Box::new(Self::from_dir(path)))
+        } else if path.is_file()
+            && path.file_name() == Some(std::ffi::OsStr::new(PACKAGE_CONFIG_FILE))
+        {
+            let dir = path.parent().ok_or(Error::InvalidPackage)?.to_path_buf();
+            Ok(Box::new(Self::from_dir(dir)))
         } else {
             let pkg = SingleFilePackage::from_file(path)?;
             Ok(Box::new(pkg))
@@ -36,6 +52,8 @@ impl FSPackage {
         Self {
             dir: dir.clone(),
             package_meta: PackageMeta {
+                // User-supplied paths are normalized in [`FSPackage::from`],
+                // so package roots derived from them always have a name.
                 name: dir.file_name().unwrap().to_str().unwrap().to_string(),
                 options,
             },
@@ -60,7 +78,14 @@ impl Package for FSPackage {
             tokio::fs::read_dir(self.dir.clone()).await?,
         );
 
+        // Skip the package config while walking the entries: it configures the
+        // package, it is not a manifest to apply (root and nested packages
+        // alike).
         let (results, errors): (Vec<String>, Vec<std::io::Error>) = dir_stream
+            .filter(|it| match it {
+                Ok(entry) => entry.file_name() != PACKAGE_CONFIG_FILE,
+                Err(_) => true,
+            })
             .map(|it| it.map(|t| t.file_name().to_string_lossy().to_string()))
             .collect::<Vec<_>>()
             .await

@@ -7,6 +7,14 @@ use crate::package::meta::{Extractor, PackageOptions, SortOptions};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
+/// File name of the per-package configuration.
+///
+/// Configuration, not a manifest: it must never enter the apply set, so
+/// [`crate::package::FSPackage::list`] skips it (root and nested packages
+/// alike) and [`crate::package::FSPackage::from`] treats a path pointing at it
+/// as the package that contains it.
+pub const PACKAGE_CONFIG_FILE: &str = "apply4k.conf";
+
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields, default, rename_all = "camelCase")]
 struct ExtractorConfig {
@@ -70,11 +78,11 @@ pub enum Error {
     },
 }
 
-/// Loads `<dir>/apply4k.conf` into [`PackageOptions`]. A missing config file
-/// yields [`PackageOptions::default()`]; malformed content or an invalid
-/// separator regex yields [`Error`] naming the file and cause.
+/// Loads the [`PACKAGE_CONFIG_FILE`] in `dir` into [`PackageOptions`]. A
+/// missing config file yields [`PackageOptions::default()`]; malformed content
+/// or an invalid separator regex yields [`Error`] naming the file and cause.
 pub fn load(dir: &Path) -> Result<PackageOptions, Error> {
-    let path = dir.join("apply4k.conf");
+    let path = dir.join(PACKAGE_CONFIG_FILE);
     let contents = match std::fs::read_to_string(&path) {
         Ok(contents) => contents,
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => {
