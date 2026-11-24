@@ -122,31 +122,21 @@ impl Timeout {
                 .as_str();
             let value = value.parse::<u64>().map_err(|_| TimeoutParseError())?;
 
-            print!("{} GOT {} ", part.get(0).unwrap().as_str(), value);
-
             if part.name("week").is_some() {
-                println!("wrrks");
                 result += Duration::from_weeks(value);
             } else if part.name("day").is_some() {
-                println!("days");
                 result += Duration::from_days(value);
             } else if part.name("hour").is_some() {
-                println!("hours");
                 result += Duration::from_hours(value);
             } else if part.name("minute").is_some() {
-                println!("minutes");
                 result += Duration::from_mins(value);
             } else if part.name("second").is_some() {
-                println!("seconds");
                 result += Duration::from_secs(value);
             } else if part.name("milli").is_some() {
-                println!("millis");
                 result += Duration::from_millis(value);
             } else if part.name("micro").is_some() {
-                println!("micros");
                 result += Duration::from_micros(value);
             } else if part.name("nano").is_some() {
-                println!("nanos");
                 result += Duration::from_nanos(value);
             } else {
                 return Err(TimeoutParseError());

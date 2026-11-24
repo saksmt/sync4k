@@ -8,6 +8,7 @@ use crate::plugins::manifest::hashing::HASH_ANNOTATION_NAME;
 use async_trait::async_trait;
 use optfield::optfield;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 #[derive(Clone)]
 pub struct SkipAlreadyAppliedPlugin<'a> {
@@ -77,20 +78,25 @@ impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
                 Err(e) => return Err(e),
             };
 
-            match (in_cluster.metadata.labels, &manifest_meta.labels) {
-                (Some(in_cluster_labels), Some(manifest_labels)) => {
+            let empty = BTreeMap::new();
+            match (&in_cluster.metadata.labels, &manifest_meta.labels) {
+                (None, None) => (),
+                (in_cluster_labels, manifest_labels) => {
+                    let in_cluster_labels = in_cluster_labels.as_ref().unwrap_or(&empty);
+                    let manifest_labels = manifest_labels.as_ref().unwrap_or(&empty);
                     for label in self.config.compare_labels.iter() {
                         if in_cluster_labels.get(label) != manifest_labels.get(label) {
                             return Ok(vec![manifest]);
                         }
                     }
                 }
-                (None, None) => (),
-                _ => return Ok(vec![manifest]),
             }
 
-            match (in_cluster.metadata.annotations, &manifest_meta.annotations) {
-                (Some(in_cluster_annotations), Some(manifest_annotations)) => {
+            match (&in_cluster.metadata.annotations, &manifest_meta.annotations) {
+                (None, None) => (),
+                (in_cluster_annotations, manifest_annotations) => {
+                    let in_cluster_annotations = in_cluster_annotations.as_ref().unwrap_or(&empty);
+                    let manifest_annotations = manifest_annotations.as_ref().unwrap_or(&empty);
                     for annotation in self.config.compare_annotations.iter() {
                         if in_cluster_annotations.get(annotation)
                             != manifest_annotations.get(annotation)
@@ -99,8 +105,6 @@ impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
                         }
                     }
                 }
-                (None, None) => (),
-                _ => return Ok(vec![manifest]),
             }
 
             Ok(Vec::default())
