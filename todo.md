@@ -1,3 +1,5 @@
+NOT FOR AGENTS. HUMAN NOTES.
+
 configuration for packages and plugins:
  - general
    - force_apply for individual files and/or manifests
@@ -15,28 +17,31 @@ configuration for packages and plugins:
 
 ---
 
- - 1. wait manifest plugin
-   - crd done
-   - implement wait logic
-   - do something about relative and file in general references
-     - probably should accept context from app in plugin
-     - method to generate manifests should probably be on context
-     - context should have a way to exclude plugin
+ - wait manifest plugin
+   - progress reports
+   - invert generation - from crd to rust instead of rust to crd
  - improve logging
    - adopt tracing
    - integrate with systemd and stderr and var/log
  - refactor
-   - split away main service into separate file and refactor out kube apply logic
    - adopt snafu for most errors
    - try dynamic/path-dependent errors in plugin interfaces?
    - replace anyhow with error-stack
    - try non-dyn way? - very low prio
+   - search for shapeless-like crate? will help with plugin derivation for tuples
  - beautify output
    - use colored output
-   - add progress bars
+   - add tree-like progress bars
    - improve error messages
-   - use unicode symbols for progress bars
-   - use emojis for status indicators
+   - use unicode symbols for progress bars (and/or nerdfont)
+   - use emojis for status indicators (and/or nerdfont)
+ - configs
+   - multiformat, main probably hocon, alternatives - json, toml, yaml
+   - think about structure and overall architecture
+ - cli
+   - proper flags, modes, etc
+   - proper error reporting
+   - multi-mode output, automatic based on tty or not
 ---
 tar, zip, etc
 ---
