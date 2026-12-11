@@ -123,9 +123,10 @@ impl Timeout {
             let value = value.parse::<u64>().map_err(|_| TimeoutParseError())?;
 
             if part.name("week").is_some() {
-                result += Duration::from_weeks(value);
+                result +=
+                    Duration::from_hours(value.checked_mul(24 * 7).ok_or(TimeoutParseError())?);
             } else if part.name("day").is_some() {
-                result += Duration::from_days(value);
+                result += Duration::from_hours(value.checked_mul(24).ok_or(TimeoutParseError())?);
             } else if part.name("hour").is_some() {
                 result += Duration::from_hours(value);
             } else if part.name("minute").is_some() {
@@ -156,13 +157,13 @@ impl Timeout {
         result += {
             let weeks = captures.name("weeks").map_or("0", |v| v.as_str());
             let weeks = weeks.parse::<u64>().map_err(|_| TimeoutParseError())?;
-            Duration::from_weeks(weeks)
+            Duration::from_hours(weeks.checked_mul(24 * 7).ok_or(TimeoutParseError())?)
         };
 
         result += {
             let days = captures.name("days").map_or("0", |v| v.as_str());
             let days = days.parse::<u64>().map_err(|_| TimeoutParseError())?;
-            Duration::from_days(days)
+            Duration::from_hours(days.checked_mul(24).ok_or(TimeoutParseError())?)
         };
 
         result += {

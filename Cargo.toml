@@ -1,12 +1,9 @@
-cargo-features = ["profile-rustflags"]
-
 [profile.puredev]
 inherits = "dev"
 opt-level = 0
 debug = "full"
 
 [profile.dev]
-rustflags = ["-C", "link-arg=-fuse-ld=mold", "-Z", "threads=8"]
 debug = "line-directives-only"
 
 [profile.dev.package."*"]
@@ -42,6 +39,7 @@ resolver = "2"
 [workspace.package]
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.100"
 license = "MIT"
 
 [workspace.dependencies]

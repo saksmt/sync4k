@@ -8,7 +8,6 @@ use crate::plugins::file::manifest::ManifestFilePlugin;
 
 use async_trait::async_trait;
 use futures::TryFutureExt;
-use std::backtrace::Backtrace;
 use std::fs::Permissions;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
@@ -21,14 +20,12 @@ pub enum Error {
     IOError {
         #[from]
         cause: std::io::Error,
-        backtrace: Backtrace,
     },
     #[error("Parse error: {0}")]
     ParseError(k8s_parse::ParseError),
     #[error(transparent)]
     ExecutionError {
         #[from]
-        #[backtrace]
         cause: ExecutionError,
     },
 }
@@ -39,8 +36,6 @@ pub enum ExecutionError {
         script: String,
         exit_code: i32,
         stderr: String,
-        #[backtrace]
-        backtrace: Backtrace,
     },
     #[error("Failed executing {script} due to: {cause}, temp file: {temp_path}")]
     IOError {
@@ -48,8 +43,6 @@ pub enum ExecutionError {
         cause: std::io::Error,
         script: String,
         temp_path: PathBuf,
-        #[backtrace]
-        backtrace: Backtrace,
     },
 }
 impl From<k8s_parse::ParseError> for Error {
@@ -81,7 +74,6 @@ impl ExecutableFilePlugin {
                 script: script_name.to_string(),
                 temp_path: command_path.to_path_buf(),
                 cause: e,
-                backtrace: Backtrace::capture(),
             }
         };
         let out =
@@ -97,7 +89,6 @@ impl ExecutableFilePlugin {
                 script: script_name.to_string(),
                 exit_code: out.status.code().unwrap_or(-1),
                 stderr: String::from_utf8_lossy(&out.stderr).to_string(),
-                backtrace: Backtrace::capture(),
             }
             .into())
         } else {
@@ -146,7 +137,6 @@ impl FilePlugin for ExecutableFilePlugin {
                     script: name.to_string(),
                     temp_path: temp_file_path.to_path_buf(),
                     cause: e,
-                    backtrace: Backtrace::capture(),
                 }
             };
 
