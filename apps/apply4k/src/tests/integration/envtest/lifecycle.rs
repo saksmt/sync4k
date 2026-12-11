@@ -8,15 +8,15 @@ use kube::api::Api;
 /// Returns the created object. If the namespace already exists the call fails; use
 /// `ensure_namespace` if you need idempotent creation.
 pub async fn create_namespace(client: &Client, name: &str) -> Result<Namespace, kube::Error> {
-    let api: Api<Namespace> = Api::all(client.clone());
-    let ns = Namespace {
-        metadata: ObjectMeta {
-            name: Some(name.to_string()),
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    api.create(&Default::default(), &ns).await
+  let api: Api<Namespace> = Api::all(client.clone());
+  let ns = Namespace {
+    metadata: ObjectMeta {
+      name: Some(name.to_string()),
+      ..Default::default()
+    },
+    ..Default::default()
+  };
+  api.create(&Default::default(), &ns).await
 }
 
 /// Delete a namespace by name.
@@ -25,7 +25,7 @@ pub async fn create_namespace(client: &Client, name: &str) -> Result<Namespace, 
 /// immediately from etcd rather than going through the usual Terminating phase.
 #[allow(dead_code)]
 pub async fn delete_namespace(client: &Client, name: &str) -> Result<(), kube::Error> {
-    let api: Api<Namespace> = Api::all(client.clone());
-    api.delete(name, &Default::default()).await?;
-    Ok(())
+  let api: Api<Namespace> = Api::all(client.clone());
+  api.delete(name, &Default::default()).await?;
+  Ok(())
 }

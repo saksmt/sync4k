@@ -6,27 +6,27 @@ use std::fs;
 use std::path::PathBuf;
 
 fn main() {
-    custom_println!("Generating", green, "Regenerating client-side CRDs");
+  custom_println!("Generating", green, "Regenerating client-side CRDs");
 
-    gen_crd(
-        "wait",
-        &[apply4k::plugins::manifest::wait::crd::Wait::crd()],
-    )
+  gen_crd(
+    "wait",
+    &[apply4k::plugins::manifest::wait::crd::Wait::crd()],
+  )
 }
 
 fn gen_crd(name: &str, crds: &[CustomResourceDefinition]) {
-    let out_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
-    let out_dir = PathBuf::from(out_dir);
-    let out_dir = out_dir.join("crds");
-    let out_dir = out_dir.join(&crds[0].spec.group);
+  let out_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
+  let out_dir = PathBuf::from(out_dir);
+  let out_dir = out_dir.join("crds");
+  let out_dir = out_dir.join(&crds[0].spec.group);
 
-    fs::create_dir_all(&out_dir).unwrap();
+  fs::create_dir_all(&out_dir).unwrap();
 
-    let crd_file = std::fs::File::create(out_dir.join(format!("{}.crd.yaml", name))).unwrap();
+  let crd_file = std::fs::File::create(out_dir.join(format!("{}.crd.yaml", name))).unwrap();
 
-    custom_println!(" crd:", cyan, "{}", name);
-    let mut ser = serde_yaml::Serializer::new(crd_file);
-    for crd in crds {
-        crd.serialize(&mut ser).unwrap();
-    }
+  custom_println!(" crd:", cyan, "{}", name);
+  let mut ser = serde_yaml::Serializer::new(crd_file);
+  for crd in crds {
+    crd.serialize(&mut ser).unwrap();
+  }
 }
