@@ -43,13 +43,13 @@ pub struct WaitObjects(pub Vec<WaitObjectSpec>);
 
 impl Serialize for WaitObjects {
   fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-    serde_yaml::with::singleton_map_recursive::serialize(&self.0, serializer)
+    yaml_serde::with::singleton_map_recursive::serialize(&self.0, serializer)
   }
 }
 
 impl<'de> Deserialize<'de> for WaitObjects {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    serde_yaml::with::singleton_map_recursive::deserialize(deserializer).map(WaitObjects)
+    yaml_serde::with::singleton_map_recursive::deserialize(deserializer).map(WaitObjects)
   }
 }
 

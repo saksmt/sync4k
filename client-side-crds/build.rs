@@ -25,7 +25,7 @@ fn gen_crd(name: &str, crds: &[CustomResourceDefinition]) {
   let crd_file = std::fs::File::create(out_dir.join(format!("{name}.crd.yaml"))).unwrap();
 
   custom_println!(" crd:", cyan, "{}", name);
-  let mut ser = serde_yaml::Serializer::new(crd_file);
+  let mut ser = yaml_serde::Serializer::new(crd_file);
   for crd in crds {
     crd.serialize(&mut ser).unwrap();
   }

@@ -104,7 +104,7 @@ spec:
       served: true
       storage: true
 ";
-  let raw_object: DynamicObject = serde_yaml::from_str(yaml).expect("crd manifest should parse");
+  let raw_object: DynamicObject = yaml_serde::from_str(yaml).expect("crd manifest should parse");
   KubeObject {
     gvk: GroupVersionKind::gvk("apiextensions.k8s.io", "v1", "CustomResourceDefinition"),
     raw_object,

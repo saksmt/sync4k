@@ -50,7 +50,7 @@ pub enum ParseErrorKind {
   #[error("IO error")]
   IoError(#[from] std::io::Error),
   #[error("Serde error")]
-  SerdeYamlError(#[from] serde_yaml::Error),
+  SerdeYamlError(#[from] yaml_serde::Error),
   #[error("Serde error")]
   SerdeJsonError(#[from] serde_json::Error),
   #[error("Unknown error")]
@@ -105,7 +105,7 @@ impl SupportedManifestFormat {
         DynamicObject::deserialize(&mut serde_json::Deserializer::from_slice(bytes))
           .map_err(|e| ParseErrorKind::from(e).into()),
       ],
-      Self::YAML => serde_yaml::Deserializer::from_slice(bytes)
+      Self::YAML => yaml_serde::Deserializer::from_slice(bytes)
         .map(|t| DynamicObject::deserialize(t).map_err(|e| ParseErrorKind::from(e).into()))
         .collect(),
     };

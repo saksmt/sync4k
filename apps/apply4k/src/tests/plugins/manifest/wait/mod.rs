@@ -17,7 +17,7 @@ use kube::api::{DynamicObject, GroupVersionKind};
 use std::collections::BTreeMap;
 
 fn parse_wait(yaml: &str) -> crd::Wait {
-  serde_yaml::from_str(yaml).expect("wait manifest should parse")
+  yaml_serde::from_str(yaml).expect("wait manifest should parse")
 }
 
 fn targets_from_wait(yaml: &str) -> Vec<model::WaitTarget> {
@@ -110,7 +110,7 @@ fn configmap_event(name: &str) -> kube::runtime::watcher::Event<DynamicObject> {
 }
 
 fn kube_object_from_wait(yaml: &str) -> KubeObject {
-  let raw_object: DynamicObject = serde_yaml::from_str(yaml).expect("valid wait manifest");
+  let raw_object: DynamicObject = yaml_serde::from_str(yaml).expect("valid wait manifest");
   KubeObject {
     gvk: crd::gvk().clone(),
     raw_object,

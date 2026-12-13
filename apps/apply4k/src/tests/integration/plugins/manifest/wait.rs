@@ -14,7 +14,7 @@ use std::time::Duration;
 
 fn parse_kube_object(yaml: &str) -> KubeObject {
   let mut objects = Vec::new();
-  for doc in serde_yaml::Deserializer::from_str(yaml) {
+  for doc in yaml_serde::Deserializer::from_str(yaml) {
     let raw_object = DynamicObject::deserialize(doc).expect("valid YAML manifest");
     let type_meta = raw_object.types.clone().expect("manifest GVK");
     let gvk = GroupVersionKind::try_from(type_meta).expect("valid GVK");
