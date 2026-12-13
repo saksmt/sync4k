@@ -124,6 +124,76 @@
           # real sources in a single step so the lints see actual code.
           singleStep = true;
         };
+        checks = with pkgs; {
+          file-sizes =
+            runCommand "check-file-sizes"
+              {
+                nativeBuildInputs = [
+                  bash
+                  coreutils
+                  findutils
+                ];
+              }
+              ''
+                bash ${./.}/scripts/check-file-sizes.sh ${./.}
+                touch $out
+              '';
+          # naersk runs fmt mode as `cargo fmt -- $cargo_fmt_options`, so a
+          # `--all` added to cargoFmtOptions would reach rustfmt, which
+          # rejects it. From the workspace root cargo fmt already formats
+          # every member (all path dependencies are members too), so the
+          # check matches the gate's `cargo fmt --all -- --check`.
+          fmt = naersk'.buildPackage {
+            src = ./.;
+            mode = "fmt";
+            singleStep = true;
+          };
+          nixfmt =
+            runCommand "check-nixfmt"
+              {
+                nativeBuildInputs = [ nixfmt ];
+              }
+              ''
+                nixfmt --check ${./.}/flake.nix
+                touch $out
+              '';
+          # singleStep: naersk's stubbed two-phase pre-build trips the
+          # workspace lints before the real sources are compiled.
+          clippy = naersk'.buildPackage {
+            src = ./.;
+            mode = "clippy";
+            release = false;
+            singleStep = true;
+            cargoBuildOptions =
+              options:
+              options
+              ++ [
+                "--workspace"
+                "--all-targets"
+                "--features"
+                "integration-tests"
+              ];
+          };
+          tests = naersk'.buildPackage {
+            src = ./.;
+            mode = "test";
+            release = false;
+            singleStep = true;
+            cargoTestOptions =
+              options:
+              options
+              ++ [
+                "-p"
+                "apply4k"
+              ];
+            # The unit suite builds a kube client, and the build sandbox
+            # ships no system CA store; point the TLS loader at cacert.
+            SSL_CERT_FILE = "${cacert}/etc/ssl/certs/ca-bundle.crt";
+            # The unit suite binds a loopback HTTP server for a mock API;
+            # the Darwin sandbox blocks it without this exception.
+            __darwinAllowLocalNetworking = true;
+          };
+        };
         devShells = {
           default =
             with pkgs;
