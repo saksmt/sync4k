@@ -5,15 +5,12 @@ metadata:
 spec:
   group: client.sync4k
   names:
-    categories: []
     kind: Wait
     plural: waits
-    shortNames: []
     singular: wait
   scope: Cluster
   versions:
-  - additionalPrinterColumns: []
-    name: v1
+  - name: v1
     schema:
       openAPIV3Schema:
         description: Auto-generated derived type for WaitSpec via `CustomResource`
@@ -35,10 +32,7 @@ spec:
                       properties:
                         source:
                           anyOf:
-                          - description: |-
-                              Reference to a file or package relative to the current file being applied
-                              Absolute paths are not allowed
-                            type: string
+                          - {}
                           - required:
                             - package
                           properties:
@@ -229,7 +223,7 @@ spec:
                                 type: string
                               statusCondition:
                                 anyOf:
-                                - type: string
+                                - {}
                                 - required:
                                   - perResource
                                 description: Await status.conditions to have an entry with type matching specified one
@@ -359,7 +353,7 @@ spec:
                                 type: string
                               statusCondition:
                                 anyOf:
-                                - type: string
+                                - {}
                                 - required:
                                   - perResource
                                 description: Await status.conditions to have an entry with type matching specified one
@@ -417,4 +411,3 @@ spec:
         type: object
     served: true
     storage: true
-    subresources: {}

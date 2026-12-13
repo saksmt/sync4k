@@ -32,12 +32,14 @@ impl<'a> KubeWatchDriver<'a> {
     Self { kube, discovery }
   }
 
-  fn build_api(
+  fn build_api<
+    K: kube::Resource<DynamicType = kube::api::ApiResource, Scope = kube::core::DynamicResourceScope>,
+  >(
     &self,
     api_resource: &kube::api::ApiResource,
     scope: kube::discovery::Scope,
     namespace: Option<&str>,
-  ) -> kube::api::Api<DynamicObject> {
+  ) -> kube::api::Api<K> {
     match (scope, namespace) {
       (kube::discovery::Scope::Cluster, _) => {
         kube::api::Api::all_with(self.kube.clone(), api_resource)
@@ -63,7 +65,6 @@ impl WatchDriver for KubeWatchDriver<'_> {
       crate::plugins::manifest::wait::error::Discovery { gvk: gvk.clone() }.build()
     })?;
 
-    let api = self.build_api(&api_resource, scope, namespace);
     let config = build_group_watcher_config(targets);
 
     let metadata_only = targets.iter().all(model::WaitTarget::is_metadata_only);
@@ -71,8 +72,17 @@ impl WatchDriver for KubeWatchDriver<'_> {
     let stream: Pin<
       Box<dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>> + Send>,
     > = if metadata_only {
+      // Watching PartialObjectMeta keeps the metadata-only optimization: an
+      // Api<PartialObjectMeta<_>> issues metadata requests on its own, and the
+      // events are mapped back to full DynamicObjects below so downstream code
+      // sees the same events as before.
+      let api = self.build_api::<kube::core::PartialObjectMeta<DynamicObject>>(
+        &api_resource,
+        scope,
+        namespace,
+      );
       Box::pin(
-        kube::runtime::metadata_watcher(api, config)
+        kube::runtime::watcher(api, config)
           .default_backoff()
           .map_ok(map_metadata_event)
           .map_err(|source| {
@@ -80,6 +90,7 @@ impl WatchDriver for KubeWatchDriver<'_> {
           }),
       )
     } else {
+      let api = self.build_api::<DynamicObject>(&api_resource, scope, namespace);
       Box::pin(
         kube::runtime::watcher(api, config)
           .default_backoff()
