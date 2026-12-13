@@ -1,6 +1,7 @@
 use crate::history::History;
 use crate::package_path::{ResolvedPath, ResolvedPathElement};
 use crate::plugins::manifest::wait::WaitPlugin;
+use crate::plugins::manifest::wait::crd;
 use crate::plugins::manifest::wait::model;
 use crate::tests::plugins::manifest::wait::{
   applied_manifest, manifest_with_labels_annotations, parse_wait,
@@ -10,6 +11,106 @@ use std::sync::Arc;
 
 fn plugin_with_history(history: &History) -> WaitPlugin<'_> {
   WaitPlugin::new_with_driver(history, Arc::new(super::driver::NoOpWatchDriver))
+}
+
+/// Resolve every wait object of `wait` into concrete targets.
+fn materialize_targets(
+  history: &History,
+  wait_path: &ResolvedPath,
+  wait: &crd::Wait,
+) -> Vec<model::WaitTarget> {
+  wait
+    .spec
+    .objects
+    .0
+    .iter()
+    .map(|spec| model::WaitTarget::from_crd(history, wait_path, spec))
+    .collect::<Result<Vec<_>, _>>()
+    .expect("conversion should succeed")
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// Assert the selectors produced by a `matchBy` that keeps only labels and
+/// annotations.
+fn assert_managed_by_selectors(target: &model::WaitTarget) {
+  assert!(
+    !target
+      .selectors()
+      .iter()
+      .any(|s| matches!(s, model::ObjectSelector::Name(_)))
+  );
+  assert!(
+    !target
+      .selectors()
+      .iter()
+      .any(|s| matches!(s, model::ObjectSelector::Namespace(_)))
+  );
+  let labels = target
+    .selectors()
+    .iter()
+    .find_map(|s| match s {
+      model::ObjectSelector::Labels(labels) => Some(labels),
+      _ => None,
+    })
+    .expect("labels selector should be present");
+  assert_eq!(
+    labels.get("sync4k.io/managed-by"),
+    Some(&"apply4k".to_string())
+  );
+  let annotations = target
+    .selectors()
+    .iter()
+    .find_map(|s| match s {
+      model::ObjectSelector::Annotations(annotations) => Some(annotations),
+      _ => None,
+    })
+    .expect("annotations selector should be present");
+  assert_eq!(
+    annotations.get("apply.sync4k/hash"),
+    Some(&"abc123".to_string())
+  );
+}
+
+/// History holding a parent, a child and a sibling manifest under `wait/`.
+fn descendant_history() -> History {
+  let history = History::new();
+  history.add(
+    ResolvedPath(vec![
+      ResolvedPathElement("wait".to_string()),
+      ResolvedPathElement("base".to_string()),
+    ]),
+    vec![applied_manifest(
+      GroupVersionKind::gvk("apps", "v1", "Deployment"),
+      "parent-deploy",
+      Some("default"),
+    )],
+  );
+  history.add(
+    ResolvedPath(vec![
+      ResolvedPathElement("wait".to_string()),
+      ResolvedPathElement("base".to_string()),
+      ResolvedPathElement("child.yaml".to_string()),
+    ]),
+    vec![applied_manifest(
+      GroupVersionKind::gvk("", "v1", "ConfigMap"),
+      "child-config",
+      Some("default"),
+    )],
+  );
+  history.add(
+    ResolvedPath(vec![
+      ResolvedPathElement("wait".to_string()),
+      ResolvedPathElement("sibling".to_string()),
+    ]),
+    vec![applied_manifest(
+      GroupVersionKind::gvk("", "v1", "Secret"),
+      "sibling-secret",
+      Some("default"),
+    )],
+  );
+  history
 }
 
 #[test]
@@ -46,17 +147,7 @@ spec:
 "#,
   );
 
-  let targets: Vec<_> = wait
-    .spec
-    .objects
-    .0
-    .iter()
-    .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
-    .collect::<Result<Vec<_>, _>>()
-    .expect("conversion should succeed")
-    .into_iter()
-    .flatten()
-    .collect();
+  let targets = materialize_targets(&history, &wait_path, &wait);
 
   assert_eq!(targets.len(), 1);
   let target = &targets[0];
@@ -126,56 +217,11 @@ spec:
 "#,
   );
 
-  let targets: Vec<_> = wait
-    .spec
-    .objects
-    .0
-    .iter()
-    .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
-    .collect::<Result<Vec<_>, _>>()
-    .expect("conversion should succeed")
-    .into_iter()
-    .flatten()
-    .collect();
+  let targets = materialize_targets(&history, &wait_path, &wait);
 
   assert_eq!(targets.len(), 2);
   for target in &targets {
-    assert!(
-      !target
-        .selectors()
-        .iter()
-        .any(|s| matches!(s, model::ObjectSelector::Name(_)))
-    );
-    assert!(
-      !target
-        .selectors()
-        .iter()
-        .any(|s| matches!(s, model::ObjectSelector::Namespace(_)))
-    );
-    let labels = target
-      .selectors()
-      .iter()
-      .find_map(|s| match s {
-        model::ObjectSelector::Labels(labels) => Some(labels),
-        _ => None,
-      })
-      .expect("labels selector should be present");
-    assert_eq!(
-      labels.get("sync4k.io/managed-by"),
-      Some(&"apply4k".to_string())
-    );
-    let annotations = target
-      .selectors()
-      .iter()
-      .find_map(|s| match s {
-        model::ObjectSelector::Annotations(annotations) => Some(annotations),
-        _ => None,
-      })
-      .expect("annotations selector should be present");
-    assert_eq!(
-      annotations.get("apply.sync4k/hash"),
-      Some(&"abc123".to_string())
-    );
+    assert_managed_by_selectors(target);
   }
 }
 
@@ -224,17 +270,7 @@ spec:
 "#,
   );
 
-  let targets: Vec<_> = wait
-    .spec
-    .objects
-    .0
-    .iter()
-    .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
-    .collect::<Result<Vec<_>, _>>()
-    .expect("conversion should succeed")
-    .into_iter()
-    .flatten()
-    .collect();
+  let targets = materialize_targets(&history, &wait_path, &wait);
 
   assert_eq!(targets.len(), 1);
   assert_eq!(
@@ -280,44 +316,7 @@ spec:
 #[test]
 fn materialize_descendant_manifests_under_referenced_directory() {
   let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
-  let base_path = ResolvedPath(vec![
-    ResolvedPathElement("wait".to_string()),
-    ResolvedPathElement("base".to_string()),
-  ]);
-  let child_path = ResolvedPath(vec![
-    ResolvedPathElement("wait".to_string()),
-    ResolvedPathElement("base".to_string()),
-    ResolvedPathElement("child.yaml".to_string()),
-  ]);
-  let sibling_path = ResolvedPath(vec![
-    ResolvedPathElement("wait".to_string()),
-    ResolvedPathElement("sibling".to_string()),
-  ]);
-  let history = History::new();
-  history.add(
-    base_path,
-    vec![applied_manifest(
-      GroupVersionKind::gvk("apps", "v1", "Deployment"),
-      "parent-deploy",
-      Some("default"),
-    )],
-  );
-  history.add(
-    child_path,
-    vec![applied_manifest(
-      GroupVersionKind::gvk("", "v1", "ConfigMap"),
-      "child-config",
-      Some("default"),
-    )],
-  );
-  history.add(
-    sibling_path,
-    vec![applied_manifest(
-      GroupVersionKind::gvk("", "v1", "Secret"),
-      "sibling-secret",
-      Some("default"),
-    )],
-  );
+  let history = descendant_history();
   let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
@@ -340,17 +339,7 @@ spec:
 "#,
   );
 
-  let targets: Vec<_> = wait
-    .spec
-    .objects
-    .0
-    .iter()
-    .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
-    .collect::<Result<Vec<_>, _>>()
-    .expect("conversion should succeed")
-    .into_iter()
-    .flatten()
-    .collect();
+  let targets = materialize_targets(&history, &wait_path, &wait);
 
   assert_eq!(targets.len(), 2);
   assert!(targets.iter().any(|t| {
@@ -446,17 +435,7 @@ spec:
 "#,
   );
 
-  let targets: Vec<_> = wait
-    .spec
-    .objects
-    .0
-    .iter()
-    .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
-    .collect::<Result<Vec<_>, _>>()
-    .expect("conversion should succeed")
-    .into_iter()
-    .flatten()
-    .collect();
+  let targets = materialize_targets(&history, &wait_path, &wait);
 
   assert_eq!(targets.len(), 1);
   assert!(
@@ -511,17 +490,7 @@ spec:
 "#,
   );
 
-  let targets: Vec<_> = wait
-    .spec
-    .objects
-    .0
-    .iter()
-    .map(|spec| model::WaitTarget::from_crd(&history, &wait_path, spec))
-    .collect::<Result<Vec<_>, _>>()
-    .expect("conversion should succeed")
-    .into_iter()
-    .flatten()
-    .collect();
+  let targets = materialize_targets(&history, &wait_path, &wait);
 
   assert_eq!(targets.len(), 1);
   assert!(

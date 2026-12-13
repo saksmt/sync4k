@@ -3,6 +3,64 @@ use crate::plugins::manifest::wait::model;
 use crate::tests::plugins::manifest::wait::parse_wait;
 use kube::api::GroupVersionKind;
 
+/// Assert the shape of a `Configured` packageReference source.
+fn assert_configured_source(reference: &crd::WaitPackageReference) {
+  let crd::WaitObjectRefSpec::Configured {
+    package,
+    match_by,
+    manifest_filters,
+  } = &reference.source
+  else {
+    panic!("expected Configured source");
+  };
+
+  let package_str: String = package.clone().into();
+  assert_eq!(package_str, "base");
+
+  let match_by = match_by.as_ref().expect("matchBy should be present");
+  assert_eq!(match_by.match_name, Some(true));
+  assert_eq!(match_by.match_namespace, Some(false));
+  assert_eq!(
+    match_by.labels,
+    Some(vec!["sync4k.io/managed-by".to_string()])
+  );
+  assert_eq!(
+    match_by.annotations,
+    Some(vec!["apply.sync4k/hash".to_string()])
+  );
+
+  let additional_filters = match_by
+    .additional_filters
+    .as_ref()
+    .expect("additionalFilters should be present");
+  assert_eq!(additional_filters.len(), 1);
+  assert!(matches!(
+    additional_filters[0],
+    crd::ObjectSelector::InNamespace { .. }
+  ));
+
+  let manifest_filters = manifest_filters
+    .as_ref()
+    .expect("manifestFilters should be present");
+  assert_eq!(manifest_filters.len(), 1);
+  let crd::ObjectSelector::ByNamespacedName {
+    api_version,
+    kind,
+    name,
+    namespace,
+  } = &manifest_filters[0]
+  else {
+    panic!(
+      "expected ByNamespacedName manifest filter, got {:?}",
+      manifest_filters[0]
+    );
+  };
+  assert_eq!(api_version, "apps/v1");
+  assert_eq!(kind, "Deployment");
+  assert_eq!(name, "my-deploy");
+  assert_eq!(namespace, "default");
+}
+
 #[test]
 fn parse_resource_with_presence_present() {
   let wait = parse_wait(
@@ -136,60 +194,7 @@ spec:
     panic!("expected PackageReference wait object");
   };
 
-  let crd::WaitObjectRefSpec::Configured {
-    package,
-    match_by,
-    manifest_filters,
-  } = &reference.source
-  else {
-    panic!("expected Configured source");
-  };
-
-  let package_str: String = package.clone().into();
-  assert_eq!(package_str, "base");
-
-  let match_by = match_by.as_ref().expect("matchBy should be present");
-  assert_eq!(match_by.match_name, Some(true));
-  assert_eq!(match_by.match_namespace, Some(false));
-  assert_eq!(
-    match_by.labels,
-    Some(vec!["sync4k.io/managed-by".to_string()])
-  );
-  assert_eq!(
-    match_by.annotations,
-    Some(vec!["apply.sync4k/hash".to_string()])
-  );
-
-  let additional_filters = match_by
-    .additional_filters
-    .as_ref()
-    .expect("additionalFilters should be present");
-  assert_eq!(additional_filters.len(), 1);
-  assert!(matches!(
-    additional_filters[0],
-    crd::ObjectSelector::InNamespace { .. }
-  ));
-
-  let manifest_filters = manifest_filters
-    .as_ref()
-    .expect("manifestFilters should be present");
-  assert_eq!(manifest_filters.len(), 1);
-  let crd::ObjectSelector::ByNamespacedName {
-    api_version,
-    kind,
-    name,
-    namespace,
-  } = &manifest_filters[0]
-  else {
-    panic!(
-      "expected ByNamespacedName manifest filter, got {:?}",
-      manifest_filters[0]
-    );
-  };
-  assert_eq!(api_version, "apps/v1");
-  assert_eq!(kind, "Deployment");
-  assert_eq!(name, "my-deploy");
-  assert_eq!(namespace, "default");
+  assert_configured_source(reference);
 }
 
 #[test]

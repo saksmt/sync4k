@@ -77,3 +77,23 @@ impl TryFrom<&crd::WaitTarget> for WaitConditionKind {
     })
   }
 }
+
+impl WaitConditionKind {
+  /// Resolve a manifest's `waitFor` entries into concrete conditions,
+  /// defaulting to presence when none are specified.
+  pub(crate) fn from_manifest(
+    conditions: &[crd::WaitTarget],
+  ) -> Result<Vec<WaitConditionKind>, crate::plugins::manifest::wait::Error> {
+    let mut result: Vec<WaitConditionKind> = conditions
+      .iter()
+      .map(WaitConditionKind::try_from)
+      .collect::<Result<Vec<_>, _>>()?;
+
+    // Default to presence: present when no conditions are specified.
+    if result.is_empty() {
+      result.push(WaitConditionKind::Presence(PresenceCondition::Present));
+    }
+
+    Ok(result)
+  }
+}

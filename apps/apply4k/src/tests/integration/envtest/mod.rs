@@ -5,7 +5,7 @@ use kube::api::{Api, ListParams};
 use kube::config::AuthInfo;
 use kube::{Client, Config, Resource};
 use std::net::{SocketAddr, TcpListener};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -53,77 +53,19 @@ impl EnvTest {
     let apiserver_port = pick_free_port();
 
     let etcd_dir = TempDir::new().expect("failed to create etcd temp dir");
-    let etcd_data_dir = etcd_dir.path().join("data");
-    std::fs::create_dir_all(&etcd_data_dir).expect("failed to create etcd data dir");
-
     let etcd_client_url = format!("http://127.0.0.1:{}", etcd_client_port);
-    let etcd_peer_url = format!("http://127.0.0.1:{}", etcd_peer_port);
-    let etcd_initial_cluster = format!("default={}", etcd_peer_url);
-
-    let etcd = Command::new("etcd")
-      .arg("--data-dir")
-      .arg(&etcd_data_dir)
-      .arg("--listen-client-urls")
-      .arg(&etcd_client_url)
-      .arg("--advertise-client-urls")
-      .arg(&etcd_client_url)
-      .arg("--listen-peer-urls")
-      .arg(&etcd_peer_url)
-      .arg("--initial-advertise-peer-urls")
-      .arg(&etcd_peer_url)
-      .arg("--initial-cluster")
-      .arg(&etcd_initial_cluster)
-      .stdout(std::process::Stdio::null())
-      .stderr(std::process::Stdio::null())
-      .spawn()
-      .expect(
-        "failed to spawn `etcd`; is it on PATH? \
-                 run `nix develop .#integration-tests`",
-      );
-
-    let etcd = ChildGuard::new(etcd);
+    let etcd = spawn_etcd(&etcd_client_url, etcd_peer_port, etcd_dir.path());
 
     wait_for_port(etcd_client_port).await;
 
     let cert_dir = TempDir::new().expect("failed to create cert temp dir");
     let token_file = write_token_auth_file(&cert_dir);
-
-    // kube-apiserver generates apiserver.key/crt in cert-dir before it validates
-    // service-account flags, so we can reference those generated files.
-    let generated_key = cert_dir.path().join("apiserver.key");
-    let generated_crt = cert_dir.path().join("apiserver.crt");
-
-    let apiserver = Command::new("kube-apiserver")
-      .arg("--etcd-servers")
-      .arg(&etcd_client_url)
-      .arg("--bind-address")
-      .arg("127.0.0.1")
-      .arg("--secure-port")
-      .arg(apiserver_port.to_string())
-      .arg("--allow-privileged=true")
-      .arg("--authorization-mode=AlwaysAllow")
-      .arg("--service-cluster-ip-range=10.0.0.0/24")
-      .arg("--cert-dir")
-      .arg(cert_dir.path())
-      .arg("--storage-backend=etcd3")
-      .arg("--runtime-config=api/all=true")
-      .arg("--disable-admission-plugins=ServiceAccount")
-      .arg("--token-auth-file")
-      .arg(&token_file)
-      .arg("--service-account-issuer=envtest")
-      .arg("--service-account-key-file")
-      .arg(&generated_crt)
-      .arg("--service-account-signing-key-file")
-      .arg(&generated_key)
-      .stdout(std::process::Stdio::null())
-      .stderr(std::process::Stdio::null())
-      .spawn()
-      .expect(
-        "failed to spawn `kube-apiserver`; is it on PATH? \
-                 run `nix develop .#integration-tests`",
-      );
-
-    let apiserver = ChildGuard::new(apiserver);
+    let apiserver = spawn_apiserver(
+      &etcd_client_url,
+      apiserver_port,
+      cert_dir.path(),
+      &token_file,
+    );
 
     wait_for_port(apiserver_port).await;
 
@@ -305,6 +247,85 @@ impl Drop for TestNamespace {
       });
     }
   }
+}
+
+/// Spawn `etcd` listening on `client_url` and `peer_port`, with its data
+/// directory under `dir`.
+fn spawn_etcd(client_url: &str, peer_port: u16, dir: &Path) -> ChildGuard {
+  let etcd_data_dir = dir.join("data");
+  std::fs::create_dir_all(&etcd_data_dir).expect("failed to create etcd data dir");
+
+  let etcd_peer_url = format!("http://127.0.0.1:{}", peer_port);
+  let etcd_initial_cluster = format!("default={}", etcd_peer_url);
+
+  let etcd = Command::new("etcd")
+    .arg("--data-dir")
+    .arg(&etcd_data_dir)
+    .arg("--listen-client-urls")
+    .arg(client_url)
+    .arg("--advertise-client-urls")
+    .arg(client_url)
+    .arg("--listen-peer-urls")
+    .arg(&etcd_peer_url)
+    .arg("--initial-advertise-peer-urls")
+    .arg(&etcd_peer_url)
+    .arg("--initial-cluster")
+    .arg(&etcd_initial_cluster)
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .expect(
+      "failed to spawn `etcd`; is it on PATH? \
+               run `nix develop .#integration-tests`",
+    );
+
+  ChildGuard::new(etcd)
+}
+
+/// Spawn `kube-apiserver` against `etcd_client_url`, using certificates and
+/// the token file under `cert_dir`.
+fn spawn_apiserver(
+  etcd_client_url: &str,
+  apiserver_port: u16,
+  cert_dir: &Path,
+  token_file: &Path,
+) -> ChildGuard {
+  // kube-apiserver generates apiserver.key/crt in cert-dir before it validates
+  // service-account flags, so we can reference those generated files.
+  let generated_key = cert_dir.join("apiserver.key");
+  let generated_crt = cert_dir.join("apiserver.crt");
+
+  let apiserver = Command::new("kube-apiserver")
+    .arg("--etcd-servers")
+    .arg(etcd_client_url)
+    .arg("--bind-address")
+    .arg("127.0.0.1")
+    .arg("--secure-port")
+    .arg(apiserver_port.to_string())
+    .arg("--allow-privileged=true")
+    .arg("--authorization-mode=AlwaysAllow")
+    .arg("--service-cluster-ip-range=10.0.0.0/24")
+    .arg("--cert-dir")
+    .arg(cert_dir)
+    .arg("--storage-backend=etcd3")
+    .arg("--runtime-config=api/all=true")
+    .arg("--disable-admission-plugins=ServiceAccount")
+    .arg("--token-auth-file")
+    .arg(token_file)
+    .arg("--service-account-issuer=envtest")
+    .arg("--service-account-key-file")
+    .arg(&generated_crt)
+    .arg("--service-account-signing-key-file")
+    .arg(&generated_key)
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .expect(
+      "failed to spawn `kube-apiserver`; is it on PATH? \
+               run `nix develop .#integration-tests`",
+    );
+
+  ChildGuard::new(apiserver)
 }
 
 const INTEGRATION_TOKEN: &str = "integration-token";
