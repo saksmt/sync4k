@@ -16,6 +16,9 @@ pub struct PackageOptions {
   pub extra_configuration: serde_json::Value,
 }
 impl PackageOptions {
+  /// # Errors
+  ///
+  /// Returns an error when `separator_regex` is not a valid regular expression.
   pub fn with_parallelism_prefix(self, separator_regex: &str) -> Result<Self, regex::Error> {
     Ok(Self {
       parallel_by: Extractor::Alphabetical(Regex::new(format!("^(.*){separator_regex}").as_str())?),
@@ -23,6 +26,7 @@ impl PackageOptions {
     })
   }
 
+  #[must_use]
   pub fn with_sort(self, options: SortOptions) -> Self {
     Self {
       sort: options,
@@ -48,7 +52,8 @@ pub struct SortOptions {
   pub nulls_first: bool,
 }
 impl SortOptions {
-  pub fn compare(&self, a: &str, b: &str) -> Ordering {
+  #[must_use]
+  pub fn compare(&self, left: &str, right: &str) -> Ordering {
     // `nulls_first` fixes where unkeyed values sort regardless of `ascending`.
     // When descending, flip it before the ascending comparison and then
     // reverse the whole result: the reversal restores the configured null
@@ -58,7 +63,7 @@ impl SortOptions {
     } else {
       !self.nulls_first
     };
-    let ordering = self.by.compare_with_nulls(a, b, nulls_first);
+    let ordering = self.by.compare_with_nulls(left, right, nulls_first);
     if self.ascending {
       ordering
     } else {
@@ -84,30 +89,33 @@ pub enum Extractor {
 impl PartialEq for Extractor {
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
-      (Extractor::Alphabetical(a), Extractor::Alphabetical(b))
-      | (Extractor::Numeric(a), Extractor::Numeric(b)) => a.as_str() == b.as_str(),
+      (Self::Alphabetical(left), Self::Alphabetical(right))
+      | (Self::Numeric(left), Self::Numeric(right)) => left.as_str() == right.as_str(),
       _ => false,
     }
   }
 }
 impl Extractor {
+  /// # Errors
+  ///
+  /// Returns an error when `separator_regex` is not a valid regular expression.
   pub fn prefix(separator_regex: &str, numeric: bool) -> Result<Self, regex::Error> {
     let prefix_regex = Regex::new(format!("^(.*){separator_regex}").as_str())?;
     if numeric {
-      Ok(Extractor::Numeric(prefix_regex))
+      Ok(Self::Numeric(prefix_regex))
     } else {
-      Ok(Extractor::Alphabetical(prefix_regex))
+      Ok(Self::Alphabetical(prefix_regex))
     }
   }
 
+  #[must_use]
   pub fn extract(&self, value: &str) -> String {
-    self.extract_opt(value).unwrap_or(String::new())
+    self.extract_opt(value).unwrap_or_default()
   }
 
   fn extract_opt(&self, value: &str) -> Option<String> {
     let regex = match self {
-      Extractor::Alphabetical(regex) => regex,
-      Extractor::Numeric(regex) => regex,
+      Self::Alphabetical(regex) | Self::Numeric(regex) => regex,
     };
     regex
       .captures(value)
@@ -115,19 +123,20 @@ impl Extractor {
       .map(|v| v.as_str().to_string())
   }
 
-  pub fn compare(&self, a: &str, b: &str) -> Ordering {
+  #[must_use]
+  pub fn compare(&self, left: &str, right: &str) -> Ordering {
     // Nulls first, ascending keys.
-    self.compare_with_nulls(a, b, true)
+    self.compare_with_nulls(left, right, true)
   }
 
-  /// Compare `a` and `b` by extracted keys. `nulls_first` fixes the place of null
-  /// keys (missing, or unparseable for `Numeric`); keys always compare ascending.
-  fn compare_with_nulls(&self, a: &str, b: &str, nulls_first: bool) -> Ordering {
-    let a = self.extract_opt(a);
-    let b = self.extract_opt(b);
+  /// Compare `left` and `right` by extracted keys. `nulls_first` fixes the place of
+  /// null keys (missing, or unparseable for `Numeric`); keys always compare ascending.
+  fn compare_with_nulls(&self, left: &str, right: &str, nulls_first: bool) -> Ordering {
+    let left_key = self.extract_opt(left);
+    let right_key = self.extract_opt(right);
 
-    let (a, b) = match (a, b) {
-      (Some(a), Some(b)) => (a, b),
+    let (left_key, right_key) = match (left_key, right_key) {
+      (Some(left_value), Some(right_value)) => (left_value, right_value),
       (Some(_), None) if nulls_first => return Ordering::Greater,
       (Some(_), None) if !nulls_first => return Ordering::Less,
       (None, Some(_)) if nulls_first => return Ordering::Less,
@@ -136,13 +145,13 @@ impl Extractor {
       _ => unreachable!(),
     };
 
-    let (a, b) = match self {
-      Extractor::Alphabetical(_) => return a.cmp(&b),
-      Extractor::Numeric(_) => (a.parse::<i64>().ok(), b.parse::<i64>().ok()),
+    let (left_num, right_num) = match self {
+      Self::Alphabetical(_) => return left_key.cmp(&right_key),
+      Self::Numeric(_) => (left_key.parse::<i64>().ok(), right_key.parse::<i64>().ok()),
     };
 
-    match (a, b) {
-      (Some(a), Some(b)) => a.cmp(&b),
+    match (left_num, right_num) {
+      (Some(left_value), Some(right_value)) => left_value.cmp(&right_value),
       (Some(_), None) if nulls_first => Ordering::Greater,
       (Some(_), None) if !nulls_first => Ordering::Less,
       (None, Some(_)) if nulls_first => Ordering::Less,
@@ -154,16 +163,16 @@ impl Extractor {
 
   pub fn as_comparator(&self) -> impl Fn(&str, &str) -> Ordering {
     let extractor = self.clone();
-    move |a: &str, b: &str| {
-      let a = extractor.extract(a);
-      let b = extractor.extract(b);
+    move |left: &str, right: &str| {
+      let left_key = extractor.extract(left);
+      let right_key = extractor.extract(right);
 
       match extractor {
-        Extractor::Alphabetical(_) => a.cmp(&b),
-        Extractor::Numeric(_) => a
+        Self::Alphabetical(_) => left_key.cmp(&right_key),
+        Self::Numeric(_) => left_key
           .parse::<i64>()
           .unwrap_or(0)
-          .cmp(&b.parse::<i64>().unwrap_or(0)),
+          .cmp(&right_key.parse::<i64>().unwrap_or(0)),
       }
     }
   }

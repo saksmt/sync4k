@@ -12,12 +12,16 @@ pub struct ApiDefinitions {
   cache: RwLock<HashMap<kube::core::gvk::GroupVersionKind, ApiExtra>>,
 }
 impl ApiDefinitions {
+  #[must_use]
   pub fn new() -> Self {
     Self {
       cache: RwLock::new(HashMap::new()),
     }
   }
 
+  /// # Errors
+  ///
+  /// Returns an error when API discovery against the cluster fails.
   pub async fn init_from_k8s(&self, client: kube::Client) -> anyhow::Result<()> {
     let discovery = kube::Discovery::new(client).run().await?;
 
@@ -51,7 +55,7 @@ impl ApiDefinitions {
     }
     let crd: k8s_openapi::apiextensions_apiserver::pkg::apis::apiextensions::v1::CustomResourceDefinition = obj.raw_object.clone().try_parse()?;
 
-    let scope = if crd.spec.scope.to_ascii_lowercase() == "cluster" {
+    let scope = if crd.spec.scope.eq_ignore_ascii_case("cluster") {
       kube::discovery::Scope::Cluster
     } else {
       kube::discovery::Scope::Namespaced
@@ -59,7 +63,7 @@ impl ApiDefinitions {
 
     let plural = crd.spec.names.plural;
 
-    for version in crd.spec.versions.iter() {
+    for version in &crd.spec.versions {
       let gvk = kube::core::gvk::GroupVersionKind::gvk(
         &crd.spec.group,
         &version.name,
@@ -82,12 +86,18 @@ impl ApiDefinitions {
     &self,
     gvk: &kube::core::gvk::GroupVersionKind,
   ) -> Option<(kube::api::ApiResource, kube::discovery::Scope)> {
-    self.cache.read().await.get(&gvk).map(|it| {
+    self.cache.read().await.get(gvk).map(|it| {
       (
-        kube::api::ApiResource::from_gvk_with_plural(gvk, &it.plural.as_str()),
+        kube::api::ApiResource::from_gvk_with_plural(gvk, it.plural.as_str()),
         it.scope.clone(),
       )
     })
+  }
+}
+
+impl Default for ApiDefinitions {
+  fn default() -> Self {
+    Self::new()
   }
 }
 
@@ -102,5 +112,5 @@ fn crd_gvk() -> &'static kube::core::gvk::GroupVersionKind {
     },
   );
 
-  &*CRD_GVK
+  &CRD_GVK
 }

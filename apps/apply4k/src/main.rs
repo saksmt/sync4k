@@ -14,7 +14,6 @@ use apply4k::plugins::package::NullContentHandler;
 use apply4k::service::Service;
 use kube::config::KubeConfigOptions;
 use std::env;
-use std::ops::Deref;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -53,9 +52,7 @@ async fn main() -> Result<()> {
   };
 
   let pkg = FSPackage::from(path)?;
-  service
-    .apply(&context, pkg.deref(), PathBuilder::new())
-    .await?;
+  service.apply(&context, &*pkg, PathBuilder::new()).await?;
 
   Ok(())
 }

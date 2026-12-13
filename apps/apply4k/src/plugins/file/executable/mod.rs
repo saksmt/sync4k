@@ -47,21 +47,16 @@ pub enum ExecutionError {
 }
 impl From<k8s_parse::ParseError> for Error {
   fn from(err: k8s_parse::ParseError) -> Self {
-    Error::ParseError(err)
+    Self::ParseError(err)
   }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ExecutableFilePlugin();
 
 // todo: explicit enabling at least per-package
 impl NoConfig for ExecutableFilePlugin {}
 
-impl Default for ExecutableFilePlugin {
-  fn default() -> Self {
-    Self()
-  }
-}
 impl ExecutableFilePlugin {
   async fn run_command(
     &self,
@@ -72,27 +67,17 @@ impl ExecutableFilePlugin {
     let io_error = |e: std::io::Error| -> ExecutionError {
       ExecutionError::IOError {
         script: script_name.to_string(),
-        temp_path: command_path.to_path_buf(),
+        temp_path: command_path.clone(),
         cause: e,
       }
     };
-    let out = tokio::process::Command::from(std::process::Command::new(command_path.to_path_buf()))
+    let out = tokio::process::Command::from(std::process::Command::new(command_path))
       .stdout(Stdio::piped())
       .stderr(Stdio::piped())
       .output()
       .map_err(io_error)
       .await?;
-    if !out.status.success() {
-      // todo
-      Err(
-        ExecutionError::ScriptFailure {
-          script: script_name.to_string(),
-          exit_code: out.status.code().unwrap_or(-1),
-          stderr: String::from_utf8_lossy(&out.stderr).to_string(),
-        }
-        .into(),
-      )
-    } else {
+    if out.status.success() {
       let source = content::FromBytes::new(
         script_name.to_string(),
         String::from("yaml"),
@@ -103,8 +88,18 @@ impl ExecutableFilePlugin {
         .apply(&source)
         .await
         .map_err(|e| match e {
-          manifest::Error::ParseError(e) => Error::ParseError(e),
+          manifest::Error::ParseError(error) => Error::ParseError(error),
         })
+    } else {
+      // todo
+      Err(
+        ExecutionError::ScriptFailure {
+          script: script_name.to_string(),
+          exit_code: out.status.code().unwrap_or(-1),
+          stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        }
+        .into(),
+      )
     }
   }
 }
@@ -132,18 +127,18 @@ impl FilePlugin for ExecutableFilePlugin {
       self.run_command(&name, original_meta, &path).await
     } else {
       let temp_dir = tempfile::tempdir()?;
-      let temp_file_path = temp_dir.path().join(name.to_string());
+      let temp_file_path = temp_dir.path().join(&name);
       let io_error = |e: std::io::Error| -> ExecutionError {
         ExecutionError::IOError {
-          script: name.to_string(),
-          temp_path: temp_file_path.to_path_buf(),
+          script: name.clone(),
+          temp_path: temp_file_path.clone(),
           cause: e,
         }
       };
 
       {
         let mut contents = source.open().map_err(io_error).await?;
-        let mut temp_file = tokio::fs::File::create(temp_file_path.to_path_buf())
+        let mut temp_file = tokio::fs::File::create(temp_file_path.clone())
           .map_err(io_error)
           .await?;
         tokio::io::copy(&mut contents, &mut temp_file).await?;

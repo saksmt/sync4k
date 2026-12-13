@@ -14,14 +14,14 @@ pub trait FilePlugin {
 }
 
 #[async_trait]
-impl<A: FilePlugin + Sync> FilePlugin for Box<A> {
-  type Error = A::Error;
+impl<T: FilePlugin + Sync> FilePlugin for Box<T> {
+  type Error = T::Error;
 
   async fn can_apply(&self, source: &dyn Content) -> bool {
     self.deref().can_apply(source).await
   }
 
-  async fn apply(&self, source: &dyn Content) -> Result<Vec<KubeObject>, A::Error> {
+  async fn apply(&self, source: &dyn Content) -> Result<Vec<KubeObject>, T::Error> {
     self.deref().apply(source).await
   }
 }

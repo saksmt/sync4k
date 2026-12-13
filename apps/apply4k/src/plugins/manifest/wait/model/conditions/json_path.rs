@@ -6,7 +6,7 @@ use kube::api::{DynamicObject, GroupVersionKind};
 use serde_json::Value;
 
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct JsonPathCondition {
+pub struct JsonPathCondition {
   pub expression: String,
   pub path: JsonPath<Value>,
 }
@@ -49,7 +49,7 @@ impl WaitCondition for JsonPathCondition {
   }
 }
 
-fn json_path_result_is_truthy(value: &Value) -> bool {
+const fn json_path_result_is_truthy(value: &Value) -> bool {
   match value {
     Value::Array(results) => !results.is_empty(),
     Value::Null | Value::Bool(false) => false,

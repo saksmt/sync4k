@@ -1,1 +1,9 @@
 too-many-lines-threshold = 75
+too-many-arguments-threshold = 5
+cognitive-complexity-threshold = 25
+type-complexity-threshold = 250
+enum-variant-size-threshold = 200
+max-fn-params-bools = 2
+single-char-binding-names-threshold = 0
+excessive-nesting-threshold = 4
+msrv = "1.100"

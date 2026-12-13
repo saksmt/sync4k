@@ -13,16 +13,18 @@ pub(crate) struct ResolvedPathElement(pub(crate) String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Ord, PartialOrd)]
 pub struct ResolvedPath(pub(crate) Vec<ResolvedPathElement>);
 impl ResolvedPath {
-  pub fn start_with(&self, prefix: &ResolvedPath) -> bool {
+  #[must_use]
+  pub fn start_with(&self, prefix: &Self) -> bool {
     self.0.starts_with(&prefix.0)
   }
-  pub fn resolve(&self, child: &RelativePath) -> ResolvedPath {
+  #[must_use]
+  pub fn resolve(&self, child: &RelativePath) -> Self {
     child.resolve_against(self)
   }
 }
 
 impl From<ResolvedPath> for String {
-  fn from(path: ResolvedPath) -> String {
+  fn from(path: ResolvedPath) -> Self {
     path
       .0
       .into_iter()
@@ -33,23 +35,24 @@ impl From<ResolvedPath> for String {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct PathBuilder(pub(crate) std::collections::LinkedList<ResolvedPathElement>);
+pub struct PathBuilder(pub(crate) Vec<ResolvedPathElement>);
 
 impl PathBuilder {
+  #[must_use]
   pub fn new() -> Self {
     Self::default()
   }
 
-  pub fn add_child(&self, element: &str) -> PathBuilder {
+  #[must_use]
+  pub fn add_child(&self, element: &str) -> Self {
     let mut child = self.0.clone();
-    child.push_front(ResolvedPathElement(element.to_string()));
-    PathBuilder(child)
+    child.push(ResolvedPathElement(element.to_string()));
+    Self(child)
   }
 
+  #[must_use]
   pub fn build(self) -> ResolvedPath {
-    let mut path_vec: Vec<ResolvedPathElement> = self.0.into_iter().collect();
-    path_vec.reverse();
-    ResolvedPath(path_vec)
+    ResolvedPath(self.0)
   }
 }
 
@@ -65,27 +68,32 @@ impl<'de> Deserialize<'de> for RelativePath {
   where
     D: serde::Deserializer<'de>,
   {
-    let s = String::deserialize(deserializer)?;
-    RelativePath::parse(&s).map_err(serde::de::Error::custom)
+    let raw = String::deserialize(deserializer)?;
+    Self::parse(&raw).map_err(serde::de::Error::custom)
   }
 }
 
 impl RelativePath {
-  pub fn parse(str: &str) -> Result<RelativePath, String> {
+  /// # Errors
+  ///
+  /// Currently never fails; the signature reserves failure for future
+  /// validation of path syntax.
+  pub fn parse(str: &str) -> Result<Self, String> {
     let mut elements = Vec::new();
     for segment in str.split('/') {
       match segment {
-        "" | "." => continue,
+        "" | "." => {}
         ".." => elements.push(RelativePathElement::Parent),
-        s => elements.push(RelativePathElement::Element(s.to_string())),
+        part => elements.push(RelativePathElement::Element(part.to_string())),
       }
     }
-    Ok(RelativePath(elements))
+    Ok(Self(elements))
   }
 
+  #[must_use]
   pub fn resolve_against(&self, base: &ResolvedPath) -> ResolvedPath {
     let mut result = ResolvedPath(base.0.clone());
-    for element in self.0.iter() {
+    for element in &self.0 {
       match element {
         RelativePathElement::Element(element) => {
           result.0.push(ResolvedPathElement(element.clone()));
@@ -108,15 +116,15 @@ impl TryFrom<&str> for RelativePath {
 }
 
 impl From<RelativePath> for String {
-  fn from(path: RelativePath) -> String {
+  fn from(path: RelativePath) -> Self {
     path
       .0
       .iter()
       .map(|element| match element {
-        RelativePathElement::Element(s) => s.clone(),
+        RelativePathElement::Element(segment) => segment.clone(),
         RelativePathElement::Parent => "..".to_string(),
       })
-      .collect::<Vec<String>>()
+      .collect::<Vec<Self>>()
       .join("/")
   }
 }

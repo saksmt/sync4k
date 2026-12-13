@@ -27,9 +27,10 @@ fn build_watcher_config(
           name_added = true;
         }
       }
-      crate::plugins::manifest::wait::model::ObjectSelector::Namespace(_) => {
-        // Namespace scope is handled when building the API, not via
-        // field selectors.
+      crate::plugins::manifest::wait::model::ObjectSelector::Namespace(_)
+      | crate::plugins::manifest::wait::model::ObjectSelector::Annotations(_) => {
+        // Namespace scope and annotations are handled when building the API
+        // and matching client-side, not via field or label selectors.
       }
       crate::plugins::manifest::wait::model::ObjectSelector::Labels(labels) => {
         let part = labels
@@ -45,10 +46,6 @@ fn build_watcher_config(
         if let Some(part) = convert_label_selector_requirement(req) {
           label_parts.push(part);
         }
-      }
-      crate::plugins::manifest::wait::model::ObjectSelector::Annotations(_) => {
-        // Annotations cannot be expressed as server-side label or field
-        // selectors. They are filtered client-side in `watch_target`.
       }
     }
   }
@@ -84,11 +81,11 @@ fn event_matches_annotations(
     }
   };
 
-  annotations_match(&metadata.annotations, required_annotations)
+  annotations_match(metadata.annotations.as_ref(), required_annotations)
 }
 
 fn annotations_match(
-  actual: &Option<BTreeMap<String, String>>,
+  actual: Option<&BTreeMap<String, String>>,
   required: &HashMap<String, String>,
 ) -> bool {
   let Some(actual) = actual else {
@@ -283,8 +280,7 @@ fn annotation_filter_filters_out_wrong_value() {
   annotations.insert("sync4k.io/managed-by".to_string(), "apply4k".to_string());
   annotations.insert("apply.sync4k/hash".to_string(), "wrong".to_string());
   let event = apply_event_with_annotations(Some(annotations));
-  let required: HashMap<String, String> = [("apply.sync4k/hash", "abc123")]
-    .iter()
+  let required: HashMap<String, String> = std::iter::once(&("apply.sync4k/hash", "abc123"))
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
   assert!(!event_matches_annotations(&event, &required));

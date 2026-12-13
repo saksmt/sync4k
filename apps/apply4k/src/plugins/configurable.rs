@@ -9,6 +9,9 @@ pub enum Error {
 }
 
 pub trait Configurable {
+  /// # Errors
+  ///
+  /// Returns an error when `config` is invalid for this plugin.
   fn configure(&mut self, config: &serde_json::Value) -> Result<(), Error>;
 }
 
@@ -29,6 +32,9 @@ impl<A: NoConfig> Configurable for A {
 }
 
 pub trait ImmutableConfigurable: Sized {
+  /// # Errors
+  ///
+  /// Returns an error when `config` is invalid for this plugin.
   fn with_configuration(&self, config: &serde_json::Value) -> Result<Self, Error>;
 }
 impl<A: Configurable + Sized + Clone> ImmutableConfigurable for A {

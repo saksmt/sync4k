@@ -26,22 +26,22 @@ pub enum Error {
   #[error("IO Error: {0}")]
   IOError(#[from] std::io::Error),
   #[error("Error: {0:?}")]
-  MultiError(Vec<Error>),
+  MultiError(Vec<Self>),
   #[error("Invalid package provided")]
   InvalidPackage,
 }
-impl From<Vec<Error>> for Error {
-  fn from(e: Vec<Error>) -> Self {
-    Self::MultiError(e)
+impl From<Vec<Self>> for Error {
+  fn from(errors: Vec<Self>) -> Self {
+    Self::MultiError(errors)
   }
 }
 
 pub async fn package_default_open<T: Package>(
-  s: &T,
+  source: &T,
   registry: &dyn ContentBasedHandler,
   path: &str,
 ) -> Either<Box<dyn Content>, Box<dyn Package>> {
-  let content = s.get_content(path).await;
+  let content = source.get_content(path).await;
   match registry.handles(path) {
     CanHandle::Yes => {
       let result = registry.open(path, content.as_ref()).await;
@@ -50,10 +50,10 @@ pub async fn package_default_open<T: Package>(
     CanHandle::No => Either::Left(content),
     CanHandle::DependsOnContent => {
       if registry.handles_content(path, content.as_ref()) {
-        let content = s.get_content(path).await;
+        let content = source.get_content(path).await;
         Either::Right(registry.open(path, content.as_ref()).await)
       } else {
-        let content = s.get_content(path).await;
+        let content = source.get_content(path).await;
         Either::Left(content)
       }
     }

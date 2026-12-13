@@ -76,8 +76,7 @@ fn label_selector_matches(
     "NotIn" => manifest
       .labels
       .get(&requirement.key)
-      .map(|value| !values.contains(value))
-      .unwrap_or(true),
+      .is_none_or(|value| !values.contains(value)),
     "Exists" => manifest.labels.contains_key(&requirement.key),
     "DoesNotExist" => !manifest.labels.contains_key(&requirement.key),
     _ => false,

@@ -26,7 +26,7 @@ impl<'a> SkipAlreadyAppliedPlugin<'a> {
     }
   }
 
-  pub fn new(
+  pub const fn new(
     client: kube::Client,
     discovery: &'a ApiDefinitions,
     config: SkipAlreadyAppliedConfig,
@@ -40,7 +40,7 @@ impl<'a> SkipAlreadyAppliedPlugin<'a> {
 }
 
 #[async_trait]
-impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
+impl ManifestPlugin for SkipAlreadyAppliedPlugin<'_> {
   type Error = kube::Error;
 
   async fn apply(
@@ -51,8 +51,8 @@ impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
     let gvk = &manifest.gvk;
     let manifest_meta = &manifest.raw_object.metadata;
     if let Some(name) = &manifest_meta.name {
-      let (api, scope) = self.discovery.resolve_gvk(&gvk).await.unzip();
-      let api = api.unwrap_or(kube::api::ApiResource::from_gvk(gvk));
+      let (api, scope) = self.discovery.resolve_gvk(gvk).await.unzip();
+      let api = api.unwrap_or_else(|| kube::api::ApiResource::from_gvk(gvk));
       let scope = scope.ok_or(kube::Error::Discovery(
         kube::error::DiscoveryError::MissingApiGroup(gvk.group.clone()),
       ))?;
@@ -68,7 +68,7 @@ impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
         Err(kube::Error::Api(reason)) if reason.reason == "NotFound" || reason.code == 404 => {
           return Ok(vec![manifest]);
         }
-        Err(e) => return Err(e),
+        Err(error) => return Err(error),
       };
 
       let empty = BTreeMap::new();
@@ -77,7 +77,7 @@ impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
         (in_cluster_labels, manifest_labels) => {
           let in_cluster_labels = in_cluster_labels.as_ref().unwrap_or(&empty);
           let manifest_labels = manifest_labels.as_ref().unwrap_or(&empty);
-          for label in self.config.compare_labels.iter() {
+          for label in &self.config.compare_labels {
             if in_cluster_labels.get(label) != manifest_labels.get(label) {
               return Ok(vec![manifest]);
             }
@@ -90,7 +90,7 @@ impl<'a> ManifestPlugin for SkipAlreadyAppliedPlugin<'a> {
         (in_cluster_annotations, manifest_annotations) => {
           let in_cluster_annotations = in_cluster_annotations.as_ref().unwrap_or(&empty);
           let manifest_annotations = manifest_annotations.as_ref().unwrap_or(&empty);
-          for annotation in self.config.compare_annotations.iter() {
+          for annotation in &self.config.compare_annotations {
             if in_cluster_annotations.get(annotation) != manifest_annotations.get(annotation) {
               return Ok(vec![manifest]);
             }
@@ -116,10 +116,10 @@ impl SkipAlreadyAppliedConfig {
   // todo: namespacing? - debatable if that should be implemented at all
   fn apply_from(&mut self, update: &_SkipAlreadyAppliedConfigUpdate) {
     if let Some(compare_labels) = &update.compare_labels {
-      self.compare_labels = compare_labels.clone();
+      self.compare_labels.clone_from(compare_labels);
     }
     if let Some(compare_annotations) = &update.compare_annotations {
-      self.compare_annotations = compare_annotations.clone();
+      self.compare_annotations.clone_from(compare_annotations);
     }
   }
 }
@@ -132,7 +132,7 @@ impl Default for SkipAlreadyAppliedConfig {
   }
 }
 
-impl<'a> Configurable for SkipAlreadyAppliedPlugin<'a> {
+impl Configurable for SkipAlreadyAppliedPlugin<'_> {
   fn configure(
     &mut self,
     config: &serde_json::Value,

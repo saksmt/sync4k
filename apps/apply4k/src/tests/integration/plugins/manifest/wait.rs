@@ -31,7 +31,7 @@ fn parse_kube_object(yaml: &str) -> KubeObject {
 fn build_api(
   client: kube::Client,
   api_resource: &kube::api::ApiResource,
-  scope: Scope,
+  scope: &Scope,
 ) -> Api<DynamicObject> {
   match scope {
     Scope::Cluster => Api::all_with(client, api_resource),
@@ -57,7 +57,7 @@ async fn resolve_gvk_with_retry(
 
 async fn apply_object(client: &kube::Client, api_definitions: &ApiDefinitions, obj: &KubeObject) {
   let (api_resource, scope) = resolve_gvk_with_retry(api_definitions, &obj.gvk).await;
-  let api = build_api(client.clone(), &api_resource, scope);
+  let api = build_api(client.clone(), &api_resource, &scope);
   let manifest_json = serde_json::to_value(&obj.raw_object).expect("manifest serializes");
   let name = obj
     .raw_object
@@ -83,7 +83,7 @@ async fn patch_status(
   status: serde_json::Value,
 ) {
   let (api_resource, scope) = resolve_gvk_with_retry(api_definitions, gvk).await;
-  let api = build_api(client.clone(), &api_resource, scope);
+  let api = build_api(client.clone(), &api_resource, &scope);
   api
     .patch_status(
       name,
@@ -125,12 +125,13 @@ async fn wait_for_deployment_present() {
   let ns = env.namespace("wait").await.expect("create namespace");
 
   let api_definitions = env.api_definitions().await;
+  drop(env);
 
   let history = History::new();
-  let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
+  let plugin = WaitPlugin::new(ns.client().clone(), api_definitions, &history);
 
   let deployment = parse_kube_object(
-    r#"
+    r"
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -147,12 +148,12 @@ spec:
       containers:
         - name: nginx
           image: nginx:latest
-"#,
+",
   );
-  apply_object(ns.client(), &api_definitions, &deployment).await;
+  apply_object(ns.client(), api_definitions, &deployment).await;
 
   let wait = wait_manifest(&format!(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -170,7 +171,7 @@ spec:
             name: wait-test-deploy
         waitFor:
           - presence: present
-"#,
+",
     patience.wait_timeout_string()
   ));
 
@@ -190,12 +191,13 @@ async fn wait_for_pod_status_condition() {
   let ns = env.namespace("wait").await.expect("create namespace");
 
   let api_definitions = env.api_definitions().await;
+  drop(env);
 
   let history = History::new();
-  let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
+  let plugin = WaitPlugin::new(ns.client().clone(), api_definitions, &history);
 
   let pod = parse_kube_object(
-    r#"
+    r"
 apiVersion: v1
 kind: Pod
 metadata:
@@ -204,12 +206,12 @@ spec:
   containers:
     - name: nginx
       image: nginx:latest
-"#,
+",
   );
-  apply_object(ns.client(), &api_definitions, &pod).await;
+  apply_object(ns.client(), api_definitions, &pod).await;
 
   let wait = wait_manifest(&format!(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -227,7 +229,7 @@ spec:
             name: wait-test-pod
         waitFor:
           - statusCondition: Ready
-"#,
+",
     patience.wait_timeout_string()
   ));
 
@@ -241,7 +243,7 @@ spec:
     tokio::time::sleep(patience.status_patch_delay()).await;
     patch_status(
       ns.client(),
-      &api_definitions,
+      api_definitions,
       &GroupVersionKind::gvk("", "v1", "Pod"),
       "wait-test-pod",
       json!({
@@ -271,19 +273,20 @@ async fn wait_for_jsonpath_truthy() {
   let ns = env.namespace("wait").await.expect("create namespace");
 
   let api_definitions = env.api_definitions().await;
+  drop(env);
 
   let history = History::new();
-  let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
+  let plugin = WaitPlugin::new(ns.client().clone(), api_definitions, &history);
 
   let configmap = parse_kube_object(
-    r#"
+    r"
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: wait-test-configmap
-"#,
+",
   );
-  apply_object(ns.client(), &api_definitions, &configmap).await;
+  apply_object(ns.client(), api_definitions, &configmap).await;
 
   let wait = wait_manifest(&format!(
     r#"
@@ -317,16 +320,16 @@ spec:
   let patch_future = async {
     tokio::time::sleep(patience.status_patch_delay()).await;
     let updated_configmap = parse_kube_object(
-      r#"
+      r"
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: wait-test-configmap
 data:
   foo: bar
-"#,
+",
     );
-    apply_object(ns.client(), &api_definitions, &updated_configmap).await;
+    apply_object(ns.client(), api_definitions, &updated_configmap).await;
   };
 
   let (result, ()) = tokio::time::timeout(
@@ -348,13 +351,14 @@ async fn wait_times_out_when_condition_never_met() {
   let ns = env.namespace("wait").await.expect("create namespace");
 
   let api_definitions = env.api_definitions().await;
+  drop(env);
 
   let history = History::new();
-  let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
+  let plugin = WaitPlugin::new(ns.client().clone(), api_definitions, &history);
 
   let timeout = patience.wait_timeout();
   let wait = wait_manifest(&format!(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -372,7 +376,7 @@ spec:
             name: missing-pod
         waitFor:
           - statusCondition: Ready
-"#,
+",
     patience.wait_timeout_string()
   ));
 
@@ -405,11 +409,12 @@ async fn wait_package_reference_for_applied_object() {
   let ns = env.namespace("wait").await.expect("create namespace");
 
   let api_definitions = env.api_definitions().await;
+  drop(env);
 
   let history = History::new();
 
   let deployment = parse_kube_object(
-    r#"
+    r"
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -426,9 +431,9 @@ spec:
       containers:
         - name: nginx
           image: nginx:latest
-"#,
+",
   );
-  apply_object(ns.client(), &api_definitions, &deployment).await;
+  apply_object(ns.client(), api_definitions, &deployment).await;
 
   let base_path = ResolvedPath(vec![
     ResolvedPathElement("wait".to_string()),
@@ -439,10 +444,10 @@ spec:
     vec![applied_manifest_from_kube_object(&deployment)],
   );
 
-  let plugin = WaitPlugin::new(ns.client().clone(), &api_definitions, &history);
+  let plugin = WaitPlugin::new(ns.client().clone(), api_definitions, &history);
 
   let wait = wait_manifest(&format!(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -454,7 +459,7 @@ spec:
         source: ./base.yaml
         waitFor:
           - presence: present
-"#,
+",
     patience.wait_timeout_string()
   ));
 

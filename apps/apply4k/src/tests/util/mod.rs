@@ -1,2 +1,2 @@
-pub(crate) mod patience;
+pub mod patience;
 mod timeout;

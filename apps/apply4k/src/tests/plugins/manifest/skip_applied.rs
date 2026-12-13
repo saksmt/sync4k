@@ -9,7 +9,7 @@ use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DynamicObject, GroupVersionKind};
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
-use std::net::{Shutdown, TcpListener};
+use std::net::{Shutdown, TcpListener, TcpStream};
 
 /// Minimal std-thread HTTP server returning one canned `PartialObjectMeta` body.
 /// The plugin only ever performs `get_metadata`, so every request gets the same
@@ -22,20 +22,7 @@ fn spawn_mock_server(body: String) -> std::net::SocketAddr {
   std::thread::spawn(move || {
     for stream in listener.incoming() {
       let Ok(mut stream) = stream else { break };
-      let mut request = Vec::new();
-      let mut chunk = [0u8; 1024];
-      loop {
-        match stream.read(&mut chunk) {
-          Ok(0) => break,
-          Ok(n) => {
-            request.extend_from_slice(&chunk[..n]);
-            if request.windows(4).any(|window| window == b"\r\n\r\n") {
-              break;
-            }
-          }
-          Err(_) => break,
-        }
-      }
+      read_request(&mut stream);
       let response = format!(
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         body.len(),
@@ -47,6 +34,22 @@ fn spawn_mock_server(body: String) -> std::net::SocketAddr {
     }
   });
   addr
+}
+
+/// Reads one HTTP request from `stream` until the header terminator arrives,
+/// the peer closes the connection, or the read fails.
+fn read_request(stream: &mut TcpStream) {
+  let mut request = Vec::new();
+  let mut chunk = [0u8; 1024];
+  while let Ok(bytes_read) = stream.read(&mut chunk) {
+    if bytes_read == 0 {
+      break;
+    }
+    request.extend_from_slice(&chunk[..bytes_read]);
+    if request.windows(4).any(|window| window == b"\r\n\r\n") {
+      break;
+    }
+  }
 }
 
 fn map(entries: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -84,7 +87,7 @@ fn partial_object_meta_body(
 }
 
 fn crd_manifest() -> KubeObject {
-  let yaml = r#"
+  let yaml = r"
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
@@ -100,7 +103,7 @@ spec:
     - name: v1
       served: true
       storage: true
-"#;
+";
   let raw_object: DynamicObject = serde_yaml::from_str(yaml).expect("crd manifest should parse");
   KubeObject {
     gvk: GroupVersionKind::gvk("apiextensions.k8s.io", "v1", "CustomResourceDefinition"),

@@ -17,7 +17,7 @@ use std::time::Duration;
 #[tokio::test]
 async fn orchestration_all_satisfied_immediately() {
   let targets = targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -36,7 +36,7 @@ spec:
             namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
@@ -56,7 +56,7 @@ spec:
 #[tokio::test]
 async fn orchestration_timeout_when_target_missing() {
   let targets = targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -86,7 +86,7 @@ spec:
             namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
@@ -106,7 +106,7 @@ spec:
       assert!(pending.iter().any(|p| {
         p.selectors()
           .iter()
-          .any(|s| matches!(s, ObjectSelector::Name(n) if n == "missing-deploy"))
+          .any(|s| matches!(s, ObjectSelector::Name(name) if name == "missing-deploy"))
       }));
     }
     other => panic!("expected Timeout error, got {other:?}"),
@@ -116,7 +116,7 @@ spec:
 #[tokio::test]
 async fn orchestration_timeout_when_condition_unsatisfied() {
   let targets = targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -135,7 +135,7 @@ spec:
             namespace: default
         waitFor:
           - statusCondition: Ready
-"#,
+",
   );
 
   let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
@@ -156,7 +156,7 @@ spec:
         pending[0]
           .selectors()
           .iter()
-          .any(|s| matches!(s, ObjectSelector::Name(n) if n == "my-deploy"))
+          .any(|s| matches!(s, ObjectSelector::Name(name) if name == "my-deploy"))
       );
     }
     other => panic!("expected Timeout error, got {other:?}"),
@@ -166,7 +166,7 @@ spec:
 #[tokio::test]
 async fn orchestration_propagates_api_error() {
   let targets = targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -185,7 +185,7 @@ spec:
             namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
@@ -208,7 +208,7 @@ spec:
 #[tokio::test]
 async fn orchestration_apply_path_waits_for_all_targets() {
   let manifest = kube_object_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -238,7 +238,7 @@ spec:
             namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
@@ -355,7 +355,7 @@ async fn orchestration_fail_fast_across_groups() {
 #[tokio::test]
 async fn orchestration_stream_closed_returns_stream_closed() {
   let targets = targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -374,7 +374,7 @@ spec:
             namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let gvk = GroupVersionKind::gvk("apps", "v1", "Deployment");
@@ -392,7 +392,7 @@ spec:
       assert!(pending.iter().any(|p| {
         p.selectors()
           .iter()
-          .any(|s| matches!(s, ObjectSelector::Name(n) if n == "my-deploy"))
+          .any(|s| matches!(s, ObjectSelector::Name(name) if name == "my-deploy"))
       }));
     }
     other => panic!("expected StreamClosed error, got {other:?}"),

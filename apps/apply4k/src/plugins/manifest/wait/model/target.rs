@@ -20,7 +20,7 @@ pub struct WaitTarget {
 impl WaitTarget {
   /// Returns `true` if this target can be satisfied using only object
   /// metadata (presence/absence). Full-object watchers are required for
-  /// status conditions or JSONPath checks.
+  /// status conditions or `JSONPath` checks.
   pub(crate) fn is_metadata_only(&self) -> bool {
     self
       .conditions
@@ -34,7 +34,6 @@ impl WaitTarget {
   /// `None` represents an object that does not exist (for example, a
   /// `Delete` event from a watcher). `Some(obj)` represents the current
   /// object state.
-  #[allow(dead_code)]
   pub(crate) fn evaluate(&self, object: Option<&DynamicObject>) -> EvaluationResult {
     for condition in &self.conditions {
       match condition.evaluate(object, &self.gvk) {
@@ -56,16 +55,15 @@ impl WaitTarget {
   /// `Resource` targets convert directly. `PackageReference` targets are
   /// materialized by resolving the referenced path against
   /// `this_manifest_path` and reading already-applied manifests from `History`.
-  #[allow(dead_code)]
   pub(crate) fn from_crd(
     history: &History,
     this_manifest_path: &ResolvedPath,
     spec: &crd::WaitObjectSpec,
-  ) -> Result<Vec<WaitTarget>, crate::plugins::manifest::wait::Error> {
+  ) -> Result<Vec<Self>, crate::plugins::manifest::wait::Error> {
     match spec {
-      crd::WaitObjectSpec::Resource(resource) => Ok(vec![WaitTarget::from_resource(resource)?]),
+      crd::WaitObjectSpec::Resource(resource) => Ok(vec![Self::from_resource(resource)?]),
       crd::WaitObjectSpec::PackageReference(reference) => {
-        WaitTarget::materialize_from_reference(history, this_manifest_path, reference)
+        Self::materialize_from_reference(history, this_manifest_path, reference)
       }
     }
   }
@@ -91,12 +89,11 @@ impl WaitTarget {
   /// Materialize a `PackageReference` target into concrete `WaitTarget`
   /// objects by resolving the referenced path against the current manifest's
   /// resolved path and reading already-applied manifests from `History`.
-  #[allow(dead_code)]
   fn materialize_from_reference(
     history: &History,
     this_manifest_path: &ResolvedPath,
     reference: &crd::WaitPackageReference,
-  ) -> Result<Vec<WaitTarget>, crate::plugins::manifest::wait::Error> {
+  ) -> Result<Vec<Self>, crate::plugins::manifest::wait::Error> {
     let (target_path, match_by, manifest_filters) = match &reference.source {
       crd::WaitObjectRefSpec::Manifest(path) => (path, None, None),
       crd::WaitObjectRefSpec::Configured {
@@ -114,7 +111,7 @@ impl WaitTarget {
 
     if history_entries.is_empty() {
       return crate::plugins::manifest::wait::error::UnresolvedReferencePath {
-        path: String::from(resolved_path.clone()),
+        path: String::from(resolved_path),
       }
       .fail();
     }
@@ -123,12 +120,12 @@ impl WaitTarget {
       .iter()
       .flat_map(|manifests| manifests.iter())
       .filter(|manifest| manifest_matches(manifest, filters))
-      .map(|manifest| WaitTarget::from_manifest(manifest, match_by, &conditions))
+      .map(|manifest| Self::from_manifest(manifest, match_by, &conditions))
       .collect();
 
     if matched.is_empty() {
       return crate::plugins::manifest::wait::error::FilteredReferencePath {
-        path: String::from(resolved_path.clone()),
+        path: String::from(resolved_path),
       }
       .fail();
     }
@@ -138,7 +135,6 @@ impl WaitTarget {
 
   /// Build a `WaitTarget` from an applied manifest and optional matching
   /// rules from a `PackageReference`.
-  #[allow(dead_code)]
   pub(crate) fn from_manifest(
     manifest: &AppliedManifest,
     match_by: Option<&crd::WaitObjectMatchRefSpec>,
@@ -152,17 +148,13 @@ impl WaitTarget {
     if match_name {
       selectors.push(ObjectSelector::Name(manifest.name.clone()));
     }
-    #[allow(clippy::collapsible_if)]
-    if match_namespace {
-      if let Some(namespace) = manifest.namespace.clone() {
-        selectors.push(ObjectSelector::Namespace(namespace));
-      }
+    if match_namespace && let Some(namespace) = manifest.namespace.clone() {
+      selectors.push(ObjectSelector::Namespace(namespace));
     }
 
     let label_keys: HashSet<_> = match_by
       .and_then(|m| m.labels.as_ref())
-      .map(|labels| labels.iter().cloned().collect())
-      .unwrap_or_default();
+      .map_or_default(|labels| labels.iter().cloned().collect());
     let labels: HashMap<String, String> = manifest
       .labels
       .iter()
@@ -175,8 +167,7 @@ impl WaitTarget {
 
     let annotation_keys: HashSet<_> = match_by
       .and_then(|m| m.annotations.as_ref())
-      .map(|annotations| annotations.iter().cloned().collect())
-      .unwrap_or_default();
+      .map_or_default(|annotations| annotations.iter().cloned().collect());
     let annotations: HashMap<String, String> = manifest
       .annotations
       .iter()
@@ -199,26 +190,22 @@ impl WaitTarget {
   }
 
   #[cfg(test)]
-  #[allow(dead_code)]
   pub(crate) fn gvk(&self) -> GroupVersionKind {
     self.gvk.clone()
   }
 
   #[cfg(test)]
-  #[allow(dead_code)]
   pub(crate) fn selectors(&self) -> &[ObjectSelector] {
     &self.selectors
   }
 
   #[cfg(test)]
-  #[allow(dead_code)]
   pub(crate) fn conditions(&self) -> &[WaitConditionKind] {
     &self.conditions
   }
 
   #[cfg(test)]
-  #[allow(dead_code)]
-  pub(crate) fn new(
+  pub(crate) const fn new(
     gvk: GroupVersionKind,
     selectors: Vec<ObjectSelector>,
     conditions: Vec<WaitConditionKind>,

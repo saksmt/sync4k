@@ -37,21 +37,16 @@ impl<
   type FilePlugin = FPlugin;
   type ManifestPlugin = MPlugin;
 
-  async fn for_package(
-    &self,
-    package: &PackageMeta,
-  ) -> Result<BaseApplyContext<Handler, FPlugin, MPlugin>> {
+  fn for_package(&self, package: &PackageMeta) -> impl Future<Output = Result<Self>> + Send {
     let config = &package.options.extra_configuration;
-
-    let content_handler = self.content_handler.with_configuration(&config)?;
-    let file_plugin = self.file_plugin.with_configuration(&config)?;
-    let manifest_plugin = self.manifest_plugin.with_configuration(&config)?;
-
-    Ok(BaseApplyContext {
-      content_handler,
-      file_plugin,
-      manifest_plugin,
-    })
+    let build = || -> Result<Self> {
+      Ok(Self {
+        content_handler: self.content_handler.with_configuration(config)?,
+        file_plugin: self.file_plugin.with_configuration(config)?,
+        manifest_plugin: self.manifest_plugin.with_configuration(config)?,
+      })
+    };
+    std::future::ready(build())
   }
 
   fn handler(&self) -> &Self::Handler {

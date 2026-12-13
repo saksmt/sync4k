@@ -42,6 +42,25 @@ edition = "2024"
 rust-version = "1.100"
 license = "MIT"
 
+[workspace.lints.rust]
+warnings = "deny"
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+all = "deny"
+pedantic = "deny"
+nursery = "deny"
+cargo = "deny"
+# Approved exception (cargo [lints] supports no reason key): five transitive
+# duplicate-version pairs (base64 0.22/0.23, getrandom 0.2/0.4, hashbrown 0.15/0.17,
+# syn 2/3, windows-sys 0.52/0.61) are required by incompatible upstream crates and
+# cannot be unified within this step.
+multiple_crate_versions = { level = "allow", priority = 1 }
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+unused_workspace_dependencies = "deny"
+
 [workspace.dependencies]
 k8s-openapi = { version = "0.26.0", features = ["earliest", "schemars"] }
 kube = { version = "2.0.1", features = ["runtime", "gzip", "socks5", "http-proxy", "oauth", "oidc", "derive"] }

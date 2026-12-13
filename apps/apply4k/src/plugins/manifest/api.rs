@@ -44,12 +44,8 @@ impl<A: ManifestPlugin + Sync, B: ManifestPlugin + Sync> ManifestPlugin for (A, 
       .then(|manifest| self.1.apply(manifest, manifest_file_path.clone()))
       .flat_map(|it| {
         futures::stream::iter(match it {
-          Ok(results) => results
-            .into_iter()
-            .map(|v| Ok(v))
-            .collect::<Vec<_>>()
-            .into_iter(),
-          Err(e) => vec![Err(e)].into_iter(),
+          Ok(results) => results.into_iter().map(Ok).collect::<Vec<_>>().into_iter(),
+          Err(error) => vec![Err(error)].into_iter(),
         })
       })
       .collect::<Vec<_>>()

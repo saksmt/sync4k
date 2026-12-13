@@ -18,7 +18,7 @@ pub trait ContentBasedHandler: Sync + Send {
 }
 
 #[async_trait]
-impl<A: ContentBasedHandler> ContentBasedHandler for Box<A> {
+impl<T: ContentBasedHandler> ContentBasedHandler for Box<T> {
   fn handles(&self, file_name: &str) -> CanHandle {
     self.deref().handles(file_name)
   }
@@ -34,6 +34,10 @@ impl<A: ContentBasedHandler> ContentBasedHandler for Box<A> {
 
 #[async_trait]
 impl<A: ContentBasedHandler, B: ContentBasedHandler> ContentBasedHandler for (A, B) {
+  #[expect(
+    clippy::match_same_arms,
+    reason = "one row per combination reads better as a table"
+  )]
   fn handles(&self, file_name: &str) -> CanHandle {
     match (self.0.handles(file_name), self.1.handles(file_name)) {
       (CanHandle::Yes, CanHandle::Yes) => CanHandle::Yes,

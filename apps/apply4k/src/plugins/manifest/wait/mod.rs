@@ -19,7 +19,6 @@ pub(crate) mod model;
 
 #[derive(Debug, Snafu)]
 #[snafu(module, context(suffix(false)))]
-#[allow(dead_code)]
 pub enum Error {
   #[snafu(display("Failed to parse wait manifest in {source_document_name}: {source:?}"))]
   Parse {
@@ -47,9 +46,9 @@ pub enum Error {
     source: Box<kube::runtime::watcher::Error>,
     backtrace: Backtrace,
   },
-  #[snafu(display("Wait timed out after {timeout:?}; {pending_count} target(s) still pending"))]
+  #[snafu(display("Wait timed out after {duration:?}; {pending_count} target(s) still pending"))]
   Timeout {
-    timeout: Duration,
+    duration: Duration,
     pending_count: usize,
     pending: Vec<model::WaitTarget>,
     backtrace: Backtrace,
@@ -67,7 +66,6 @@ pub enum Error {
 }
 
 #[derive(Clone)]
-#[allow(dead_code)]
 pub struct WaitPlugin<'a> {
   driver: Arc<dyn driver::WatchDriver + 'a>,
   history: &'a History,
@@ -111,9 +109,8 @@ impl ManifestPlugin for WaitPlugin<'_> {
   }
 }
 
-impl<'a> NoConfig for WaitPlugin<'a> {}
+impl NoConfig for WaitPlugin<'_> {}
 
-#[allow(dead_code)]
 impl<'a> WaitPlugin<'a> {
   pub fn new(kube: kube::Client, discovery: &'a ApiDefinitions, history: &'a History) -> Self {
     Self {
@@ -124,17 +121,15 @@ impl<'a> WaitPlugin<'a> {
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
 impl<'a> WaitPlugin<'a> {
   pub(crate) fn new_with_driver(
     history: &'a History,
     driver: Arc<dyn driver::WatchDriver + 'a>,
-  ) -> WaitPlugin<'a> {
+  ) -> Self {
     WaitPlugin { driver, history }
   }
 }
 
-#[allow(dead_code)]
 impl WaitPlugin<'_> {
   /// Wait until every resolved target satisfies its conditions.
   ///
@@ -165,7 +160,7 @@ impl WaitPlugin<'_> {
       Ok(())
     } else {
       error::Timeout {
-        timeout,
+        duration: timeout,
         pending_count: unfulfilled.len(),
         pending: unfulfilled,
       }
@@ -188,13 +183,10 @@ impl GroupKey {
     })
   }
 
-  fn targets(targets: Vec<model::WaitTarget>) -> HashMap<GroupKey, Vec<model::WaitTarget>> {
-    let mut groups: HashMap<GroupKey, Vec<model::WaitTarget>> = HashMap::new();
+  fn targets(targets: Vec<model::WaitTarget>) -> HashMap<Self, Vec<model::WaitTarget>> {
+    let mut groups: HashMap<Self, Vec<model::WaitTarget>> = HashMap::new();
     for target in targets {
-      groups
-        .entry(GroupKey::from(&target))
-        .or_default()
-        .push(target);
+      groups.entry(Self::from(&target)).or_default().push(target);
     }
     groups
   }
@@ -204,7 +196,7 @@ impl From<&model::WaitTarget> for GroupKey {
   fn from(target: &model::WaitTarget) -> Self {
     Self {
       gvk: target.gvk.clone(),
-      namespace: GroupKey::namespace_from(target),
+      namespace: Self::namespace_from(target),
     }
   }
 }
@@ -246,7 +238,7 @@ async fn watch_group<'a>(
 
   match tokio::time::timeout(remaining, watch).await {
     Ok(Ok(())) => Ok(Vec::new()),
-    Ok(Err(e)) => Err(e),
+    Ok(Err(error)) => Err(error),
     Err(_) => {
       let targets: Vec<_> = pending.into_iter().map(|t| t.target).collect();
       Ok(targets)

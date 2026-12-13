@@ -13,16 +13,9 @@ use crate::plugins::manifest::ManifestPlugin;
 
 pub const HASH_ANNOTATION_NAME: &str = "apply.sync4k/hash";
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct HashingPlugin {
   config: HashingConfig,
-}
-impl Default for HashingPlugin {
-  fn default() -> Self {
-    Self {
-      config: HashingConfig::default(),
-    }
-  }
 }
 
 #[async_trait]
@@ -50,7 +43,7 @@ impl ManifestPlugin for HashingPlugin {
         .labels
         .clone()
         .map(|mut labels| {
-          for ignored in self.config.ignore_labels.iter() {
+          for ignored in &self.config.ignore_labels {
             labels.remove(ignored);
           }
           labels
@@ -65,7 +58,7 @@ impl ManifestPlugin for HashingPlugin {
         .annotations
         .clone()
         .map(|mut annotations| {
-          for ignored in self.config.ignore_annotations.iter() {
+          for ignored in &self.config.ignore_annotations {
             annotations.remove(ignored);
           }
           annotations
@@ -73,11 +66,12 @@ impl ManifestPlugin for HashingPlugin {
       annotations.hash(&mut hasher);
     }
 
+    let empty = Vec::new();
     let ignored_paths = self
       .config
       .ignore_spec_paths
       .get(&manifest.gvk)
-      .unwrap_or(&Vec::default())
+      .unwrap_or(&empty)
       .iter()
       .map(|p| ".".to_owned() + p)
       .collect();
@@ -106,14 +100,14 @@ pub struct HashingConfig {
 impl HashingConfig {
   fn apply_from(&mut self, update: &_HashingConfigUpdate) {
     if let Some(hash_annotation_name) = &update.hash_annotation_name {
-      self.hash_annotation_name = hash_annotation_name.clone();
+      self.hash_annotation_name.clone_from(hash_annotation_name);
     }
     if let Some(ignore_spec_paths) = &update.ignore_spec_paths {
-      for (gvk, paths) in ignore_spec_paths.iter() {
+      for (gvk, paths) in ignore_spec_paths {
         self
           .ignore_spec_paths
           .entry(gvk.clone())
-          .or_insert_with(Vec::default)
+          .or_default()
           .extend(paths.clone());
       }
     }
@@ -145,19 +139,19 @@ fn hash(
   match data {
     Value::Object(object) => {
       for (key, value) in object {
-        let new_path = format!("{}.{}", current_path, key);
-        if ignore_paths.iter().any(|path| *path == new_path) {
+        let new_path = format!("{current_path}.{key}");
+        if ignore_paths.contains(&new_path) {
           continue;
         }
         key.hash(hasher);
-        hash(&value, hasher, ignore_paths, new_path.as_str())
+        hash(value, hasher, ignore_paths, new_path.as_str());
       }
     }
     Value::Array(array) => {
       // differentiate between single element arrays and non-array values
       "[".hash(hasher);
       for value in array {
-        hash(value, hasher, ignore_paths, current_path)
+        hash(value, hasher, ignore_paths, current_path);
       }
       "]".hash(hasher);
     }

@@ -4,14 +4,14 @@ use crate::plugins::manifest::wait::model::conditions::{
 };
 use kube::api::{DynamicObject, GroupVersionKind};
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum StatusCondition {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StatusCondition {
   Type(String),
   PerResource(Vec<PerResourceStatusCondition>),
 }
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct PerResourceStatusCondition {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PerResourceStatusCondition {
   pub resource_type: GroupVersionKind,
   pub required_value: String,
 }
@@ -43,8 +43,8 @@ impl WaitCondition for StatusCondition {
     };
 
     let required_type = match self {
-      StatusCondition::Type(condition_type) => Some(condition_type.as_str()),
-      StatusCondition::PerResource(mapping) => mapping
+      Self::Type(condition_type) => Some(condition_type.as_str()),
+      Self::PerResource(mapping) => mapping
         .iter()
         .find(|entry| &entry.resource_type == target_gvk)
         .map(|entry| entry.required_value.as_str()),
@@ -79,10 +79,8 @@ impl WaitCondition for StatusCondition {
 impl From<&crd::StatusConditionSpec> for StatusCondition {
   fn from(spec: &crd::StatusConditionSpec) -> Self {
     match spec {
-      crd::StatusConditionSpec::Type(condition_type) => {
-        StatusCondition::Type(condition_type.clone())
-      }
-      crd::StatusConditionSpec::PerResource { per_resource } => StatusCondition::PerResource(
+      crd::StatusConditionSpec::Type(condition_type) => Self::Type(condition_type.clone()),
+      crd::StatusConditionSpec::PerResource { per_resource } => Self::PerResource(
         per_resource
           .iter()
           .map(|entry| PerResourceStatusCondition {

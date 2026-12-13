@@ -2,7 +2,15 @@
 name = "client-side-crds_gen"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+description = "Build-script crate generating the sync4k client-side CRD manifests"
+repository = "ssh://git@git.home.saksmt.dev:2222/smt/sync2k.git"
+keywords = ["kubernetes", "crd", "codegen"]
+categories = ["development-tools", "encoding"]
+
+[lints]
+workspace = true
 
 [build-dependencies]
 apply4k.path = "../apps/apply4k"

@@ -78,9 +78,17 @@ pub enum Error {
   },
 }
 
-/// Loads the [`PACKAGE_CONFIG_FILE`] in `dir` into [`PackageOptions`]. A
-/// missing config file yields [`PackageOptions::default()`]; malformed content
-/// or an invalid separator regex yields [`Error`] naming the file and cause.
+/// Loads the [`PACKAGE_CONFIG_FILE`] in `dir` into [`PackageOptions`].
+///
+/// A missing config file yields [`PackageOptions::default()`]; malformed
+/// content or an invalid separator regex yields [`Error`] naming the file
+/// and cause.
+///
+/// # Errors
+///
+/// Returns [`Error::Read`] when the config file exists but cannot be read,
+/// [`Error::Parse`] when its content is not valid JSON, and
+/// [`Error::InvalidRegex`] when a separator is not a valid regular expression.
 pub fn load(dir: &Path) -> Result<PackageOptions, Error> {
   let path = dir.join(PACKAGE_CONFIG_FILE);
   let contents = match std::fs::read_to_string(&path) {
@@ -92,7 +100,7 @@ pub fn load(dir: &Path) -> Result<PackageOptions, Error> {
   };
 
   let conf: Apply4kConf = serde_json::from_str(&contents).map_err(|source| Error::Parse {
-    path: path.to_path_buf(),
+    path: path.clone(),
     source,
   })?;
   into_options(conf, &path)

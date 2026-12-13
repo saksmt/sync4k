@@ -7,7 +7,7 @@ use std::collections::HashMap;
 /// to. The GVK is stored separately on `WaitTarget`; these selectors carry
 /// only matching information.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) enum ObjectSelector {
+pub enum ObjectSelector {
   Name(String),
   Namespace(String),
   Labels(HashMap<String, String>),
@@ -19,24 +19,22 @@ impl ObjectSelector {
   /// Returns `true` if the object matches this selector.
   pub(crate) fn matches(&self, obj: &DynamicObject) -> bool {
     match self {
-      ObjectSelector::Name(name) => obj.metadata.name.as_deref() == Some(name.as_str()),
-      ObjectSelector::Namespace(ns) => obj.metadata.namespace.as_deref() == Some(ns.as_str()),
-      ObjectSelector::Labels(labels) => labels.iter().all(|(k, v)| {
+      Self::Name(name) => obj.metadata.name.as_deref() == Some(name.as_str()),
+      Self::Namespace(ns) => obj.metadata.namespace.as_deref() == Some(ns.as_str()),
+      Self::Labels(labels) => labels.iter().all(|(k, v)| {
         obj
           .metadata
           .labels
           .as_ref()
-          .map(|l| l.get(k) == Some(v))
-          .unwrap_or(false)
+          .is_some_and(|l| l.get(k) == Some(v))
       }),
-      ObjectSelector::LabelSelector(req) => label_selector_matches_object(req, obj),
-      ObjectSelector::Annotations(annotations) => annotations.iter().all(|(k, v)| {
+      Self::LabelSelector(req) => label_selector_matches_object(req, obj),
+      Self::Annotations(annotations) => annotations.iter().all(|(k, v)| {
         obj
           .metadata
           .annotations
           .as_ref()
-          .map(|a| a.get(k) == Some(v))
-          .unwrap_or(false)
+          .is_some_and(|a| a.get(k) == Some(v))
       }),
     }
   }
@@ -48,12 +46,10 @@ fn label_selector_matches_object(req: &LabelSelectorRequirement, obj: &DynamicOb
   match req.operator.as_str() {
     "In" => values
       .iter()
-      .any(|v| labels.map(|l| l.get(&req.key) == Some(v)).unwrap_or(false)),
-    "NotIn" => labels
-      .map(|l| l.get(&req.key).map(|v| !values.contains(v)).unwrap_or(true))
-      .unwrap_or(true),
-    "Exists" => labels.map(|l| l.contains_key(&req.key)).unwrap_or(false),
-    "DoesNotExist" => labels.map(|l| !l.contains_key(&req.key)).unwrap_or(true),
+      .any(|v| labels.is_some_and(|l| l.get(&req.key) == Some(v))),
+    "NotIn" => labels.is_none_or(|l| l.get(&req.key).is_none_or(|v| !values.contains(v))),
+    "Exists" => labels.is_some_and(|l| l.contains_key(&req.key)),
+    "DoesNotExist" => labels.is_none_or(|l| !l.contains_key(&req.key)),
     _ => false,
   }
 }

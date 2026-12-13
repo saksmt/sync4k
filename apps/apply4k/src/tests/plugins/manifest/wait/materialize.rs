@@ -1,17 +1,11 @@
 use crate::history::History;
 use crate::package_path::{ResolvedPath, ResolvedPathElement};
-use crate::plugins::manifest::wait::WaitPlugin;
 use crate::plugins::manifest::wait::crd;
 use crate::plugins::manifest::wait::model;
 use crate::tests::plugins::manifest::wait::{
   applied_manifest, manifest_with_labels_annotations, parse_wait,
 };
 use kube::api::GroupVersionKind;
-use std::sync::Arc;
-
-fn plugin_with_history(history: &History) -> WaitPlugin<'_> {
-  WaitPlugin::new_with_driver(history, Arc::new(super::driver::NoOpWatchDriver))
-}
 
 /// Resolve every wait object of `wait` into concrete targets.
 fn materialize_targets(
@@ -129,10 +123,9 @@ fn materialize_package_reference_to_file() {
       Some("default"),
     )],
   );
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -144,7 +137,7 @@ spec:
         source: ./base.yaml
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let targets = materialize_targets(&history, &wait_path, &wait);
@@ -191,10 +184,9 @@ fn materialize_configured_package_reference_with_match_by() {
       ),
     ],
   );
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -214,7 +206,7 @@ spec:
               - apply.sync4k/hash
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let targets = materialize_targets(&history, &wait_path, &wait);
@@ -248,10 +240,9 @@ fn materialize_package_reference_with_manifest_filters() {
       ),
     ],
   );
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -267,7 +258,7 @@ spec:
               kind: Deployment
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let targets = materialize_targets(&history, &wait_path, &wait);
@@ -288,10 +279,9 @@ spec:
 fn materialize_package_reference_to_unapplied_path_fails() {
   let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
   let history = History::new();
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -303,7 +293,7 @@ spec:
         source: ./base.yaml
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let result = model::WaitTarget::from_crd(&history, &wait_path, &wait.spec.objects.0[0]);
@@ -317,10 +307,9 @@ spec:
 fn materialize_descendant_manifests_under_referenced_directory() {
   let wait_path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
   let history = descendant_history();
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -336,7 +325,7 @@ spec:
             matchNamespace: true
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let targets = materialize_targets(&history, &wait_path, &wait);
@@ -372,10 +361,9 @@ fn materialize_manifest_filters_yielding_zero_matches_fails() {
       Some("default"),
     )],
   );
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -391,7 +379,7 @@ spec:
               kind: Pod
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let result = model::WaitTarget::from_crd(&history, &wait_path, &wait.spec.objects.0[0]);
@@ -417,10 +405,9 @@ fn materialize_manifest_without_namespace_omits_namespace_selector() {
       None,
     )],
   );
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -432,7 +419,7 @@ spec:
         source: ./base.yaml
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let targets = materialize_targets(&history, &wait_path, &wait);
@@ -464,10 +451,9 @@ fn materialize_absent_label_and_annotation_keys_are_omitted() {
       std::collections::BTreeMap::from([("apply.sync4k/hash".to_string(), "abc123".to_string())]),
     )],
   );
-  let plugin = plugin_with_history(&history);
 
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -487,7 +473,7 @@ spec:
               - missing.annotation/key
         waitFor:
           - presence: present
-"#,
+",
   );
 
   let targets = materialize_targets(&history, &wait_path, &wait);

@@ -20,16 +20,19 @@ pub struct ParseError {
   origin: Option<String>,
 }
 impl ParseError {
+  #[must_use]
   pub fn happened_in(self, origin: &str) -> Self {
     Self {
       origin: Some(origin.to_string()),
       ..self
     }
   }
-  pub fn kind(&self) -> &ParseErrorKind {
+  #[must_use]
+  pub const fn kind(&self) -> &ParseErrorKind {
     &self.kind
   }
-  pub fn origin(&self) -> &Option<String> {
+  #[must_use]
+  pub const fn origin(&self) -> &Option<String> {
     &self.origin
   }
 }
@@ -63,12 +66,14 @@ impl From<Vec<ParseError>> for ParseErrorKind {
 }
 
 impl ParseErrorKind {
-  pub fn missing_gvk() -> ParseErrorKind {
-    ParseErrorKind::MissingGvk()
+  #[must_use]
+  pub const fn missing_gvk() -> Self {
+    Self::MissingGvk()
   }
 
-  pub fn unknown_format(extension: &str) -> ParseErrorKind {
-    ParseErrorKind::UnknownFormat {
+  #[must_use]
+  pub fn unknown_format(extension: &str) -> Self {
+    Self::UnknownFormat {
       extension: extension.to_string(),
     }
   }
@@ -79,11 +84,12 @@ pub enum SupportedManifestFormat {
   JSON,
 }
 impl SupportedManifestFormat {
-  pub fn from_extension(extension: &str) -> Option<SupportedManifestFormat> {
+  #[must_use]
+  pub const fn from_extension(extension: &str) -> Option<Self> {
     if extension.eq_ignore_ascii_case("yaml") || extension.eq_ignore_ascii_case("yml") {
-      Some(SupportedManifestFormat::YAML)
+      Some(Self::YAML)
     } else if extension.eq_ignore_ascii_case("json") {
-      Some(SupportedManifestFormat::JSON)
+      Some(Self::JSON)
     } else {
       None
     }
@@ -131,7 +137,7 @@ impl SupportedManifestFormat {
 }
 
 pub trait KubeObjectParser {
-  async fn parse(&self) -> Result<Vec<KubeObject>, ParseError>;
+  fn parse(&self) -> impl Future<Output = Result<Vec<KubeObject>, ParseError>> + Send;
 }
 
 impl<S: Content + ?Sized> KubeObjectParser for S {
@@ -144,9 +150,10 @@ impl<S: Content + ?Sized> KubeObjectParser for S {
       .read_to_end(&mut content)
       .await
       .map_err(ParseErrorKind::from)?;
-    let manifest_format = SupportedManifestFormat::from_extension(ext.as_str()).ok_or(
-      ParseError::from(ParseErrorKind::unknown_format(ext.as_str())).happened_in(name.as_str()),
-    )?;
+    let manifest_format =
+      SupportedManifestFormat::from_extension(ext.as_str()).ok_or_else(|| {
+        ParseError::from(ParseErrorKind::unknown_format(ext.as_str())).happened_in(name.as_str())
+      })?;
     manifest_format.parse_manifests(name.as_str(), &content)
   }
 }

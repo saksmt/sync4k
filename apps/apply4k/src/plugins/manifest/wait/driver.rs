@@ -10,7 +10,7 @@ use std::collections::HashSet;
 use std::pin::Pin;
 
 #[async_trait]
-pub(crate) trait WatchDriver: Send + Sync {
+pub trait WatchDriver: Send + Sync {
   async fn watch_group(
     &self,
     gvk: &kube::api::GroupVersionKind,
@@ -22,13 +22,13 @@ pub(crate) trait WatchDriver: Send + Sync {
   >;
 }
 
-pub(crate) struct KubeWatchDriver<'a> {
+pub struct KubeWatchDriver<'a> {
   kube: kube::Client,
   discovery: &'a ApiDefinitions,
 }
 
 impl<'a> KubeWatchDriver<'a> {
-  pub(crate) fn new(kube: kube::Client, discovery: &'a ApiDefinitions) -> Self {
+  pub(crate) const fn new(kube: kube::Client, discovery: &'a ApiDefinitions) -> Self {
     Self { kube, discovery }
   }
 
@@ -49,7 +49,7 @@ impl<'a> KubeWatchDriver<'a> {
 }
 
 #[async_trait]
-impl<'a> WatchDriver for KubeWatchDriver<'a> {
+impl WatchDriver for KubeWatchDriver<'_> {
   async fn watch_group(
     &self,
     gvk: &kube::api::GroupVersionKind,
@@ -66,7 +66,7 @@ impl<'a> WatchDriver for KubeWatchDriver<'a> {
     let api = self.build_api(&api_resource, scope, namespace);
     let config = build_group_watcher_config(targets);
 
-    let metadata_only = targets.iter().all(|t| t.is_metadata_only());
+    let metadata_only = targets.iter().all(model::WaitTarget::is_metadata_only);
 
     let stream: Pin<
       Box<dyn Stream<Item = Result<kube::runtime::watcher::Event<DynamicObject>, Error>> + Send>,
@@ -93,9 +93,7 @@ impl<'a> WatchDriver for KubeWatchDriver<'a> {
   }
 }
 
-pub(crate) fn build_group_watcher_config(
-  targets: &[model::WaitTarget],
-) -> kube::runtime::watcher::Config {
+pub fn build_group_watcher_config(targets: &[model::WaitTarget]) -> kube::runtime::watcher::Config {
   let mut config = kube::runtime::watcher::Config::default();
   let mut label_parts = HashSet::new();
   let mut names = HashSet::new();
@@ -109,9 +107,9 @@ pub(crate) fn build_group_watcher_config(
           names.insert(name.clone());
           has_name = true;
         }
-        model::ObjectSelector::Namespace(_) => {
-          // Namespace scope is handled when building the API, not via
-          // field or label selectors.
+        model::ObjectSelector::Namespace(_) | model::ObjectSelector::Annotations(_) => {
+          // Namespace scope and annotations are handled when building the
+          // API and matching client-side, not via field or label selectors.
         }
         model::ObjectSelector::Labels(labels) => {
           let part = labels
@@ -119,19 +117,10 @@ pub(crate) fn build_group_watcher_config(
             .map(|(key, value)| format!("{key}={value}"))
             .collect::<Vec<_>>()
             .join(",");
-          if !part.is_empty() {
-            label_parts.insert(part);
-          }
+          label_parts.extend((!part.is_empty()).then_some(part));
         }
         model::ObjectSelector::LabelSelector(req) => {
-          if let Some(part) = convert_label_selector_requirement(req) {
-            label_parts.insert(part);
-          }
-        }
-        model::ObjectSelector::Annotations(_) => {
-          // Annotations cannot be expressed as server-side label or
-          // field selectors. They are filtered client-side in
-          // `target_matches_object`.
+          label_parts.extend(convert_label_selector_requirement(req));
         }
       }
     }
@@ -156,7 +145,7 @@ pub(crate) fn build_group_watcher_config(
   config
 }
 
-pub(crate) fn convert_label_selector_requirement(req: &LabelSelectorRequirement) -> Option<String> {
+pub fn convert_label_selector_requirement(req: &LabelSelectorRequirement) -> Option<String> {
   match req.operator.as_str() {
     "In" => {
       let values = req.values.as_deref().unwrap_or_default();

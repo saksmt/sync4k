@@ -2,5 +2,13 @@
 name = "sync4k"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+description = "sync4k command-line entry point"
+repository = "ssh://git@git.home.saksmt.dev:2222/smt/sync2k.git"
+keywords = ["kubernetes", "manifests", "sync", "cli"]
+categories = ["command-line-utilities"]
+
+[lints]
+workspace = true
 

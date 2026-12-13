@@ -9,16 +9,9 @@ use crate::package::Content;
 use crate::plugins::Configurable;
 use crate::plugins::file::FilePlugin;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ManifestFilePlugin {
   config: ManifestFilePluginConfig,
-}
-impl Default for ManifestFilePlugin {
-  fn default() -> Self {
-    Self {
-      config: ManifestFilePluginConfig::default(),
-    }
-  }
 }
 impl Configurable for ManifestFilePlugin {
   fn configure(
@@ -26,7 +19,7 @@ impl Configurable for ManifestFilePlugin {
     json: &serde_json::Value,
   ) -> Result<(), crate::plugins::configurable::Error> {
     let update = _ManifestFilePluginConfigUpdate::deserialize(json)
-      .map_err(|e| crate::plugins::configurable::Error::ConfigurationError())?;
+      .map_err(|_| crate::plugins::configurable::Error::ConfigurationError())?;
     self.config.apply_from(update);
     Ok(())
   }
@@ -52,7 +45,7 @@ pub enum Error {
 }
 impl From<k8s_parse::ParseError> for Error {
   fn from(err: k8s_parse::ParseError) -> Self {
-    Error::ParseError(err)
+    Self::ParseError(err)
   }
 }
 
@@ -69,7 +62,7 @@ impl Default for ManifestFilePluginConfig {
     Self {
       supported_extensions: DEFAULT_SUPPORTED_EXTENSIONS
         .iter()
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .collect(),
     }
   }

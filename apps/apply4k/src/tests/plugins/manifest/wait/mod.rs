@@ -1,4 +1,4 @@
-pub(crate) mod driver;
+pub mod driver;
 
 mod evaluate;
 mod materialize;
@@ -10,13 +10,11 @@ mod watcher;
 use crate::history::{AppliedManifest, History};
 use crate::k8s_parse::KubeObject;
 use crate::package_path::{ResolvedPath, ResolvedPathElement};
-use crate::plugins::manifest::wait::WaitPlugin;
 use crate::plugins::manifest::wait::crd;
 use crate::plugins::manifest::wait::model;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{DynamicObject, GroupVersionKind};
 use std::collections::BTreeMap;
-use std::sync::Arc;
 
 fn parse_wait(yaml: &str) -> crd::Wait {
   serde_yaml::from_str(yaml).expect("wait manifest should parse")
@@ -25,7 +23,6 @@ fn parse_wait(yaml: &str) -> crd::Wait {
 fn targets_from_wait(yaml: &str) -> Vec<model::WaitTarget> {
   let wait = parse_wait(yaml);
   let history = History::new();
-  let plugin = WaitPlugin::new_with_driver(&history, Arc::new(driver::NoOpWatchDriver));
   let path = ResolvedPath(vec![ResolvedPathElement("wait".to_string())]);
   wait
     .spec

@@ -84,7 +84,7 @@ fn test_load_malformed_json_reports_file_and_cause() {
   let message = error.to_string();
   assert!(message.contains(path.to_str().unwrap()));
   let cause = error.source().unwrap().to_string();
-  assert!(!cause.is_empty());
+  assert_ne!(cause, "");
   assert!(message.contains(&cause));
 }
 
@@ -103,7 +103,7 @@ fn test_load_invalid_separator_regex_reports_field_and_cause() {
   assert!(message.contains(path.to_str().unwrap()));
   assert!(message.contains("parallelBy.separator"));
   let cause = error.source().unwrap().to_string();
-  assert!(!cause.is_empty());
+  assert_ne!(cause, "");
   assert!(message.contains(&cause));
 
   std::fs::write(&path, r#"{ "sort": { "by": { "separator": "(" } } }"#).unwrap();
@@ -127,6 +127,6 @@ fn test_load_read_failure_reports_file_and_cause() {
   let message = error.to_string();
   assert!(message.contains(path.to_str().unwrap()));
   let cause = error.source().unwrap().to_string();
-  assert!(!cause.is_empty());
+  assert_ne!(cause, "");
   assert!(message.contains(&cause));
 }

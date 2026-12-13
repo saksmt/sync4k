@@ -13,7 +13,9 @@ struct CwdGuard {
 }
 impl CwdGuard {
   fn enter(dir: &Path) -> Self {
-    let lock = CWD_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let lock = CWD_LOCK
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
     let original = std::env::current_dir().unwrap();
     std::env::set_current_dir(dir).unwrap();
     Self {
@@ -35,7 +37,7 @@ async fn test_list_omits_config_file() {
   std::fs::write(dir.path().join("a.yaml"), "kind: ConfigMap").unwrap();
   std::fs::write(dir.path().join("notes.txt"), "notes").unwrap();
 
-  let package = FSPackage::from_dir(dir.path().to_path_buf());
+  let package = FSPackage::from_dir(dir.path());
   let mut files = package.list().await.unwrap();
   files.sort();
 
@@ -48,7 +50,7 @@ async fn test_list_without_config_file_is_unaffected() {
   std::fs::write(dir.path().join("a.yaml"), "kind: ConfigMap").unwrap();
   std::fs::write(dir.path().join("notes.txt"), "notes").unwrap();
 
-  let package = FSPackage::from_dir(dir.path().to_path_buf());
+  let package = FSPackage::from_dir(dir.path());
   let mut files = package.list().await.unwrap();
   files.sort();
 

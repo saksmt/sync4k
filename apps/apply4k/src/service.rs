@@ -86,13 +86,13 @@ where
     for group in sorted {
       if group.len() == 1 {
         self
-          .apply_file(&ctx, package.deref(), &meta, &group[0], path.clone())
+          .apply_file(&ctx, package, &meta, &group[0], path.clone())
           .await?;
       } else {
         let results = futures::future::join_all(
           group
             .iter()
-            .map(|file| self.apply_file(&ctx, package.deref(), &meta, file, path.clone())),
+            .map(|file| self.apply_file(&ctx, package, &meta, file, path.clone())),
         )
         .await;
 

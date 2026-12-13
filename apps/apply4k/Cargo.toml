@@ -2,7 +2,15 @@
 name = "apply4k"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
+description = "Apply Kubernetes manifests with explicit ordering, parallelism, and extensibility"
+repository = "ssh://git@git.home.saksmt.dev:2222/smt/sync2k.git"
+keywords = ["kubernetes", "manifests", "apply", "cli"]
+categories = ["command-line-utilities"]
+
+[lints]
+workspace = true
 
 [dependencies]
 anyhow.workspace = true

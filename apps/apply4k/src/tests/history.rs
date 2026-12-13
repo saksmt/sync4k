@@ -12,7 +12,7 @@ fn test_history() {
   let path2 = ResolvedPath(vec![ResolvedPathElement("c".to_string())]);
 
   history.add(path1.clone(), ());
-  history.add(path1_1.clone(), ());
+  history.add(path1_1, ());
   history.add(path2.clone(), ());
 
   let all_a = history.get_all(&path1);

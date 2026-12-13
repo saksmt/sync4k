@@ -14,7 +14,6 @@ use k8s_openapi::api::core::v1::ConfigMap;
 use kube::Client;
 use kube::api::{Patch, PatchParams};
 use serde_json::json;
-use std::ops::Deref;
 use std::path::Path;
 
 /// Builds the same context `main()` builds and applies the package at `dir`
@@ -41,9 +40,7 @@ async fn apply_tree(
     ),
   };
   let pkg = FSPackage::from(dir.to_path_buf())?;
-  service
-    .apply(&context, pkg.deref(), PathBuilder::new())
-    .await
+  service.apply(&context, &*pkg, PathBuilder::new()).await
 }
 
 fn write_config_map(dir: &Path, name: &str, namespace: &str) {
@@ -63,6 +60,7 @@ async fn apply_creates_manifest() {
   apply_tree(ns.client().clone(), env.api_definitions().await, dir.path())
     .await
     .expect("apply should succeed");
+  drop(env);
 
   let cms = ns.api::<ConfigMap>();
   let cm = cms
@@ -103,6 +101,7 @@ async fn reapply_is_idempotent() {
   apply_tree(ns.client().clone(), env.api_definitions().await, dir.path())
     .await
     .expect("re-apply should be idempotent and not error");
+  drop(env);
 
   let cm = cms
     .get("reapply-test")
@@ -129,6 +128,7 @@ async fn unknown_file_errors_readably() {
   let err = apply_tree(env.client(), env.api_definitions().await, dir.path())
     .await
     .expect_err("unknown file must fail when skipUnknownFiles is false");
+  drop(env);
   let msg = err.to_string();
   assert!(msg.contains("no file plugin can apply"), "{msg}");
   assert!(msg.contains("notes.txt"), "{msg}");

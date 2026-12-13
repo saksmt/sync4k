@@ -6,7 +6,7 @@ use crate::package::content;
 
 use async_trait::async_trait;
 use either::Either;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug)]
 pub struct FSPackage {
@@ -23,22 +23,32 @@ impl FSPackage {
   /// package config file ([`PACKAGE_CONFIG_FILE`]) addresses the package
   /// that contains it, so `apply4k ./apply4k.conf` applies the containing
   /// directory.
+  ///
+  /// # Errors
+  ///
+  /// Returns an IO error when `path` cannot be canonicalized, and
+  /// [`Error::InvalidPackage`] when the path cannot be mapped to a package.
   pub fn from(path: PathBuf) -> Result<Box<dyn Package>, Error> {
     let path = std::fs::canonicalize(path)?;
     if path.is_dir() {
-      Ok(Box::new(Self::from_dir(path)))
+      Ok(Box::new(Self::from_dir(&path)))
     } else if path.is_file() && path.file_name() == Some(std::ffi::OsStr::new(PACKAGE_CONFIG_FILE))
     {
       let dir = path.parent().ok_or(Error::InvalidPackage)?.to_path_buf();
-      Ok(Box::new(Self::from_dir(dir)))
+      Ok(Box::new(Self::from_dir(&dir)))
     } else {
-      let pkg = SingleFilePackage::from_file(path)?;
+      let pkg = SingleFilePackage::from_file(&path)?;
       Ok(Box::new(pkg))
     }
   }
 
-  pub fn from_dir(dir: PathBuf) -> Self {
-    let options = match crate::package::config::load(&dir) {
+  /// # Panics
+  ///
+  /// Panics when `dir` has no file name or its file name is not valid UTF-8;
+  /// user-supplied paths are normalized in [`FSPackage::from`] so package
+  /// roots derived from them always have a name.
+  pub fn from_dir(dir: &Path) -> Self {
+    let options = match crate::package::config::load(dir) {
       Ok(options) => options,
       Err(error) => {
         tracing::warn!(
@@ -49,7 +59,7 @@ impl FSPackage {
       }
     };
     Self {
-      dir: dir.clone(),
+      dir: dir.to_path_buf(),
       package_meta: PackageMeta {
         // User-supplied paths are normalized in [`FSPackage::from`],
         // so package roots derived from them always have a name.
@@ -57,10 +67,6 @@ impl FSPackage {
         options,
       },
     }
-  }
-
-  pub fn new(dir: PathBuf, package_meta: PackageMeta) -> Box<dyn Package> {
-    Box::new(Self { dir, package_meta })
   }
 }
 #[async_trait]
@@ -80,9 +86,9 @@ impl Package for FSPackage {
     // package, it is not a manifest to apply (root and nested packages
     // alike).
     let (results, errors): (Vec<String>, Vec<std::io::Error>) = dir_stream
-      .filter(|it| match it {
-        Ok(entry) => entry.file_name() != PACKAGE_CONFIG_FILE,
-        Err(_) => true,
+      .filter(|it| {
+        it.as_ref()
+          .map_or(true, |entry| entry.file_name() != PACKAGE_CONFIG_FILE)
       })
       .map(|it| it.map(|t| t.file_name().to_string_lossy().to_string()))
       .collect::<Vec<_>>()
@@ -90,17 +96,17 @@ impl Package for FSPackage {
       .into_iter()
       .partition_result();
 
-    if !errors.is_empty() {
+    if errors.is_empty() {
+      Ok(results)
+    } else {
       Err(Error::MultiError(
         errors.into_iter().map(Error::from).collect(),
       ))
-    } else {
-      Ok(results)
     }
   }
 
   async fn get_content(&self, path: &str) -> Box<dyn Content> {
-    content::FromFile::new(self.dir.join(path))
+    Box::new(content::FromFile::from(self.dir.join(path)))
   }
 
   async fn open(
@@ -110,13 +116,13 @@ impl Package for FSPackage {
   ) -> Either<Box<dyn Content>, Box<dyn Package>> {
     let path = self.dir.join(path_str);
     if path.exists() && path.is_dir() {
-      Either::Right(Self::new(
-        path,
-        PackageMeta {
+      Either::Right(Box::new(Self {
+        dir: path,
+        package_meta: PackageMeta {
           name: format!("{}/{}", self.package_meta.name, path_str),
           options: self.package_meta.options.clone(),
         },
-      ))
+      }))
     } else {
       package_default_open(self, registry, path_str).await
     }
@@ -128,10 +134,10 @@ struct SingleFilePackage {
   path: String,
 }
 impl SingleFilePackage {
-  pub fn from_file(path: PathBuf) -> Result<Self, Error> {
-    let parent_pkg = path.parent().map(|it| it.to_path_buf());
-    let parent_pkg = parent_pkg.unwrap_or(PathBuf::from("/"));
-    let parent_pkg = FSPackage::from_dir(parent_pkg);
+  pub fn from_file(path: &Path) -> Result<Self, Error> {
+    let parent_pkg = path.parent().map(std::path::Path::to_path_buf);
+    let parent_pkg = parent_pkg.unwrap_or_else(|| PathBuf::from("/"));
+    let parent_pkg = FSPackage::from_dir(&parent_pkg);
     let path_name = path
       .file_name()
       .ok_or(Error::InvalidPackage)?
@@ -156,7 +162,7 @@ impl Package for SingleFilePackage {
   }
 
   async fn get_content(&self, path: &str) -> Box<dyn Content> {
-    content::FromFile::new(self.parent.dir.join(path))
+    Box::new(content::FromFile::from(self.parent.dir.join(path)))
   }
 
   async fn open(

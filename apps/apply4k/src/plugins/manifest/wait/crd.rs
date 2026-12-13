@@ -7,11 +7,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 
-#[allow(dead_code)]
+#[must_use]
 pub fn gvk() -> &'static kube::api::GroupVersionKind {
   &GVK
 }
-#[allow(dead_code)]
 static GVK: std::sync::LazyLock<kube::api::GroupVersionKind> =
   std::sync::LazyLock::new(|| kube::api::GroupVersionKind {
     group: Wait::api_resource().group,
@@ -32,8 +31,8 @@ fn deserialize_timeout<'de, D>(deserializer: D) -> Result<Timeout, D::Error>
 where
   D: serde::Deserializer<'de>,
 {
-  let s = String::deserialize(deserializer)?;
-  Timeout::try_from(s.as_str()).map_err(serde::de::Error::custom)
+  let raw = String::deserialize(deserializer)?;
+  Timeout::try_from(raw.as_str()).map_err(serde::de::Error::custom)
 }
 
 /// Wrapper around `Vec<WaitObjectSpec>` so that externally-tagged enum variants
@@ -137,10 +136,10 @@ fn to_kube_gvk(gvk: &Gvk) -> kube::core::gvk::GroupVersionKind {
     |api_version| {
       let mut parts = api_version.splitn(2, '/');
       let first = parts.next().unwrap_or("");
-      match parts.next() {
-        Some(version) => (first.to_string(), version.to_string()),
-        None => (String::new(), first.to_string()),
-      }
+      parts.next().map_or_else(
+        || (String::new(), first.to_string()),
+        |version| (first.to_string(), version.to_string()),
+      )
     },
   );
 

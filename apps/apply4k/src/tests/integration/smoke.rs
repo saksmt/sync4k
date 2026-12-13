@@ -6,6 +6,7 @@ use kube::api::{Api, ListParams};
 async fn envtest_starts_and_lists_namespaces() {
   let env = EnvTest::shared().await;
   let ns = env.namespace("smoke").await.expect("create test namespace");
+  drop(env);
 
   // The namespace should exist in the cluster.
   let namespaces: Api<Namespace> = Api::all(ns.client().clone());

@@ -64,7 +64,7 @@ fn assert_configured_source(reference: &crd::WaitPackageReference) {
 #[test]
 fn parse_resource_with_presence_present() {
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -80,7 +80,7 @@ spec:
           - namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   assert_eq!(wait.spec.objects.0.len(), 1);
@@ -107,7 +107,7 @@ spec:
 #[test]
 fn parse_package_reference_with_per_resource_status_condition() {
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -124,7 +124,7 @@ spec:
                     apiVersion: v1
                     kind: Pod
                   requiredValue: Ready
-"#,
+",
   );
 
   assert_eq!(wait.spec.objects.0.len(), 1);
@@ -159,7 +159,7 @@ spec:
 #[test]
 fn parse_package_reference_with_configured_source() {
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -186,7 +186,7 @@ spec:
               namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   assert_eq!(wait.spec.objects.0.len(), 1);
@@ -233,7 +233,7 @@ spec:
 #[test]
 fn parse_selector_by_name() {
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -251,7 +251,7 @@ spec:
             name: my-deploy
         waitFor:
           - presence: present
-"#,
+",
   );
 
   assert_eq!(wait.spec.objects.0.len(), 1);
@@ -276,7 +276,7 @@ spec:
 #[test]
 fn parse_selector_by_namespaced_name() {
   let wait = parse_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -295,7 +295,7 @@ spec:
             namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   assert_eq!(wait.spec.objects.0.len(), 1);
@@ -325,7 +325,7 @@ spec:
 #[test]
 fn convert_metadata_only_resource_target() {
   let targets = super::targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -341,7 +341,7 @@ spec:
           - namespace: default
         waitFor:
           - presence: present
-"#,
+",
   );
 
   assert_eq!(targets.len(), 1);
@@ -366,7 +366,7 @@ spec:
 #[test]
 fn convert_full_object_resource_with_status_condition() {
   let targets = super::targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -384,7 +384,7 @@ spec:
             name: my-deploy
         waitFor:
           - statusCondition: Ready
-"#,
+",
   );
 
   assert_eq!(targets.len(), 1);
@@ -402,7 +402,8 @@ spec:
   assert_eq!(target.conditions().len(), 1);
   assert!(matches!(
       target.conditions()[0],
-      model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
+      model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref condition_type))
+        if condition_type == "Ready"
   ));
 }
 
@@ -431,7 +432,7 @@ spec:
   let target = &targets[0];
   assert!(!target.is_metadata_only());
   assert_eq!(target.gvk(), GroupVersionKind::gvk("", "v1", "ConfigMap"));
-  assert!(target.selectors().is_empty());
+  assert_eq!(target.selectors(), []);
   assert_eq!(target.conditions().len(), 1);
   assert!(matches!(
       target.conditions()[0],
@@ -442,7 +443,7 @@ spec:
 #[test]
 fn convert_mixed_wait_targets_on_same_object() {
   let targets = super::targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -462,7 +463,7 @@ spec:
         waitFor:
           - presence: present
           - statusCondition: Ready
-"#,
+",
   );
 
   assert_eq!(targets.len(), 1);
@@ -477,7 +478,8 @@ spec:
   ));
   assert!(matches!(
       target.conditions()[1],
-      model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref t)) if t == "Ready"
+      model::WaitConditionKind::StatusCondition(model::StatusCondition::Type(ref condition_type))
+        if condition_type == "Ready"
   ));
 }
 
@@ -522,7 +524,7 @@ spec:
 #[test]
 fn convert_resource_with_empty_wait_for_defaults_to_present() {
   let targets = super::targets_from_wait(
-    r#"
+    r"
 apiVersion: client.sync4k/v1
 kind: Wait
 metadata:
@@ -537,7 +539,7 @@ spec:
         selectors:
           - namespace: default
         waitFor: []
-"#,
+",
   );
 
   assert_eq!(targets.len(), 1);
@@ -576,10 +578,6 @@ spec:
   );
 
   let history = crate::history::History::new();
-  let plugin = crate::plugins::manifest::wait::WaitPlugin::new_with_driver(
-    &history,
-    std::sync::Arc::new(super::driver::NoOpWatchDriver),
-  );
   let path = crate::package_path::ResolvedPath(vec![crate::package_path::ResolvedPathElement(
     "wait".to_string(),
   )]);

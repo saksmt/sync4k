@@ -3,8 +3,8 @@ use crate::plugins::manifest::wait::model::conditions::{
 };
 use kube::api::{DynamicObject, GroupVersionKind};
 
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) enum PresenceCondition {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PresenceCondition {
   Present,
   Absent,
 }
@@ -16,7 +16,7 @@ impl WaitCondition for PresenceCondition {
     _target_gvk: &GroupVersionKind,
   ) -> EvaluationResult {
     match self {
-      PresenceCondition::Present => {
+      Self::Present => {
         if object.is_some() {
           EvaluationResult::Success
         } else {
@@ -26,7 +26,7 @@ impl WaitCondition for PresenceCondition {
           }
         }
       }
-      PresenceCondition::Absent => {
+      Self::Absent => {
         if object.is_none() {
           EvaluationResult::Success
         } else {

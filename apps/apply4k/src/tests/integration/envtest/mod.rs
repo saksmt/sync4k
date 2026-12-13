@@ -53,7 +53,7 @@ impl EnvTest {
     let apiserver_port = pick_free_port();
 
     let etcd_dir = TempDir::new().expect("failed to create etcd temp dir");
-    let etcd_client_url = format!("http://127.0.0.1:{}", etcd_client_port);
+    let etcd_client_url = format!("http://127.0.0.1:{etcd_client_port}");
     let etcd = spawn_etcd(&etcd_client_url, etcd_peer_port, etcd_dir.path());
 
     wait_for_port(etcd_client_port).await;
@@ -69,7 +69,7 @@ impl EnvTest {
 
     wait_for_port(apiserver_port).await;
 
-    let cluster_url = format!("https://127.0.0.1:{}", apiserver_port)
+    let cluster_url = format!("https://127.0.0.1:{apiserver_port}")
       .parse::<http::Uri>()
       .expect("invalid apiserver URL");
 
@@ -98,15 +98,14 @@ impl EnvTest {
   ///
   /// Multiple tests can hold read locks concurrently, so they run in parallel
   /// against the same control plane. The first caller pays the startup cost.
-  pub async fn shared() -> RwLockReadGuard<'static, EnvTest> {
+  pub async fn shared() -> RwLockReadGuard<'static, Self> {
     let lock = SHARED
-      .get_or_init(|| async { RwLock::new(EnvTest::start().await) })
+      .get_or_init(|| async { RwLock::new(Self::start().await) })
       .await;
     lock.read().await
   }
 
   /// Returns a clone of the configured Kubernetes client.
-  #[allow(dead_code)]
   pub fn client(&self) -> Client {
     self.client.clone()
   }
@@ -136,24 +135,40 @@ impl EnvTest {
   /// requests.
   pub async fn api_definitions(&self) -> &'static ApiDefinitions {
     API_DEFINITIONS
-      .get_or_init(|| async {
-        let defs = ApiDefinitions::new();
-        timeout(Duration::from_secs(30), async {
-          loop {
-            if defs.init_from_k8s(self.client()).await.is_ok() {
-              let deployment = kube::core::gvk::GroupVersionKind::gvk("apps", "v1", "Deployment");
-              if defs.resolve_gvk(&deployment).await.is_some() {
-                return;
-              }
-            }
-            sleep(Duration::from_millis(200)).await;
-          }
-        })
-        .await
-        .expect("discovery did not become ready in time");
-        defs
-      })
+      .get_or_init(|| self.discover_api_definitions())
       .await
+  }
+
+  /// Runs one discovery pass against the control plane, polling until the
+  /// built-in APIs resolve; panics when the readiness budget is exhausted.
+  async fn discover_api_definitions(&self) -> ApiDefinitions {
+    let defs = ApiDefinitions::new();
+    timeout(
+      Duration::from_secs(30),
+      poll_until_ready(&defs, self.client()),
+    )
+    .await
+    .expect("discovery did not become ready in time");
+    defs
+  }
+}
+
+/// Polls cluster discovery until `apps/v1` Deployments resolve.
+async fn poll_until_ready(defs: &ApiDefinitions, client: kube::Client) {
+  loop {
+    let discovered = defs.init_from_k8s(client.clone()).await.is_ok()
+      && defs
+        .resolve_gvk(&kube::core::gvk::GroupVersionKind::gvk(
+          "apps",
+          "v1",
+          "Deployment",
+        ))
+        .await
+        .is_some();
+    if discovered {
+      return;
+    }
+    sleep(Duration::from_millis(200)).await;
   }
 }
 
@@ -211,22 +226,12 @@ impl TestNamespace {
   }
 
   /// Convenience constructor for namespaced APIs.
-  #[allow(dead_code)]
   pub fn api<R>(&self) -> Api<R>
   where
     R: Resource<Scope = NamespaceResourceScope>,
     R::DynamicType: Default,
   {
     Api::default_namespaced(self.client.clone())
-  }
-
-  /// Explicitly delete the namespace now.
-  ///
-  /// After a successful call the guard will not attempt deletion again on drop.
-  #[allow(dead_code)]
-  pub async fn delete(mut self) -> Result<(), kube::Error> {
-    let name = std::mem::take(&mut self.name);
-    lifecycle::delete_namespace(&self.client, &name).await
   }
 }
 
@@ -255,8 +260,8 @@ fn spawn_etcd(client_url: &str, peer_port: u16, dir: &Path) -> ChildGuard {
   let etcd_data_dir = dir.join("data");
   std::fs::create_dir_all(&etcd_data_dir).expect("failed to create etcd data dir");
 
-  let etcd_peer_url = format!("http://127.0.0.1:{}", peer_port);
-  let etcd_initial_cluster = format!("default={}", etcd_peer_url);
+  let etcd_peer_url = format!("http://127.0.0.1:{peer_port}");
+  let etcd_initial_cluster = format!("default={etcd_peer_url}");
 
   let etcd = Command::new("etcd")
     .arg("--data-dir")
@@ -333,7 +338,7 @@ const INTEGRATION_TOKEN: &str = "integration-token";
 fn write_token_auth_file(cert_dir: &TempDir) -> PathBuf {
   let path = cert_dir.path().join("tokens.csv");
   // Format: token,user,uid,"group1,group2,..."
-  std::fs::write(&path, format!("{},integration,1,\n", INTEGRATION_TOKEN))
+  std::fs::write(&path, format!("{INTEGRATION_TOKEN},integration,1,\n"))
     .expect("failed to write token auth file");
   path
 }
@@ -350,13 +355,13 @@ fn pick_free_port() -> u16 {
 
 /// Generate a process-unique suffix for namespace names.
 fn unique_suffix() -> String {
-  let n = NS_COUNTER.fetch_add(1, Ordering::Relaxed);
-  format!("{}-{}", std::process::id(), n)
+  let index = NS_COUNTER.fetch_add(1, Ordering::Relaxed);
+  format!("{}-{}", std::process::id(), index)
 }
 
 /// Wait until a TCP connection to the given port succeeds.
 async fn wait_for_port(port: u16) {
-  let addr = format!("127.0.0.1:{}", port);
+  let addr = format!("127.0.0.1:{port}");
   timeout(Duration::from_secs(10), async {
     loop {
       match std::net::TcpStream::connect(&addr) {
@@ -366,7 +371,7 @@ async fn wait_for_port(port: u16) {
     }
   })
   .await
-  .unwrap_or_else(|_| panic!("timed out waiting for port {} to open", port));
+  .unwrap_or_else(|_| panic!("timed out waiting for port {port} to open"));
 }
 
 /// Poll the apiserver until it can successfully list namespaces.
@@ -377,7 +382,7 @@ async fn wait_for_apiserver_ready(client: &Client) {
       match namespaces.list(&ListParams::default()).await {
         Ok(_) => return,
         Err(err) => {
-          eprintln!("envtest: waiting for apiserver: {}", err);
+          eprintln!("envtest: waiting for apiserver: {err}");
           sleep(Duration::from_millis(100)).await;
         }
       }

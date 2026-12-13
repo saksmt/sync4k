@@ -1,14 +1,14 @@
-pub(crate) mod conditions;
+pub mod conditions;
 
 mod history_manifest_matcher;
 mod selector;
 mod target;
 
-#[allow(dead_code)]
-#[allow(unused_imports)]
-pub(crate) use conditions::{
-  EvaluationResult, JsonPathCondition, PerResourceStatusCondition, PresenceCondition,
-  StatusCondition, WaitCondition, WaitConditionKind,
+pub use conditions::EvaluationResult;
+#[cfg(test)]
+pub use conditions::{
+  JsonPathCondition, PerResourceStatusCondition, PresenceCondition, StatusCondition,
+  WaitConditionKind,
 };
-pub(crate) use selector::ObjectSelector;
+pub use selector::ObjectSelector;
 pub use target::WaitTarget;

@@ -39,7 +39,14 @@ impl<V: Send + Sync + 'static> History<V> {
 }
 
 impl History<Vec<AppliedManifest>> {
+  #[must_use]
   pub fn new() -> Self {
     Self::new_internal()
+  }
+}
+
+impl Default for History<Vec<AppliedManifest>> {
+  fn default() -> Self {
+    Self::new()
   }
 }

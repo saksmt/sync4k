@@ -6,7 +6,7 @@ use kube::api::{DynamicObject, GroupVersionKind};
 use std::collections::HashMap;
 use std::pin::Pin;
 
-pub(crate) struct NoOpWatchDriver;
+pub struct NoOpWatchDriver;
 
 #[async_trait]
 impl WatchDriver for NoOpWatchDriver {
@@ -23,17 +23,16 @@ impl WatchDriver for NoOpWatchDriver {
   }
 }
 
-pub(crate) type FakeStreamMap = HashMap<
+pub type FakeStreamMap = HashMap<
   (GroupVersionKind, Option<String>),
   Vec<Result<kube::runtime::watcher::Event<DynamicObject>, Error>>,
 >;
 
-pub(crate) struct FakeWatchDriver {
+pub struct FakeWatchDriver {
   streams: std::sync::Mutex<FakeStreamMap>,
   close_after_events: bool,
 }
 
-#[allow(dead_code)]
 impl FakeWatchDriver {
   pub(crate) fn new(streams: FakeStreamMap) -> Self {
     Self {

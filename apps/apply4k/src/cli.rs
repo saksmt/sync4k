@@ -35,6 +35,12 @@ pub fn parse_parallelism(value: Option<&str>) -> usize {
 /// (including the program name at index 0).
 ///
 /// The path must exist and be a regular file or a directory.
+///
+/// # Errors
+///
+/// Returns [`CliError::MissingPath`] when no path argument is given,
+/// [`CliError::TooManyArgs`] when more than one path argument is given, and
+/// [`CliError::InvalidPath`] when the path does not exist.
 pub fn resolve_apply_path(args: &[String]) -> Result<PathBuf, CliError> {
   if args.len() < 2 {
     return Err(CliError::MissingPath);

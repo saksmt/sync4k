@@ -24,9 +24,9 @@ use thiserror::Error;
     extend("pattern" = timeout_regex_pattern())
 )]
 pub struct Timeout(pub Duration);
-impl Into<Duration> for Timeout {
-  fn into(self) -> Duration {
-    self.0
+impl From<Timeout> for Duration {
+  fn from(val: Timeout) -> Self {
+    val.0
   }
 }
 
@@ -44,14 +44,14 @@ static TIMEOUT_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
 });
 
 static ISO8601_TIMEOUT_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
-  let p = |unit: &str| format!(r"((?<{unit}>\d+){})?", &unit[0..1].to_ascii_uppercase());
+  let p = |unit: &str| format!(r"((?<{unit}>\d+){})?", unit[0..1].to_ascii_uppercase());
   let period_units = [p("weeks"), p("days")];
   let time_units = [p("hours"), p("minutes")];
   let seconds = r"((?<seconds>\d+(\.\d+)?)S)?";
 
   let period = period_units.join("");
   let time = format!("{}{}", time_units.join(""), seconds);
-  let r = format!("P{}(T{})?", period, time);
+  let r = format!("P{period}(T{time})?");
   Regex::new(&format!("^(?<iso8601>{r})$")).unwrap()
 });
 
@@ -92,6 +92,7 @@ static FREEFORM_TIMEOUT_REGEX: std::sync::LazyLock<Regex> = std::sync::LazyLock:
 pub struct TimeoutParseError();
 
 impl Timeout {
+  #[must_use]
   pub fn to_iso8601(&self) -> String {
     let total_seconds = self.0.as_secs();
     let (total_minutes, seconds) = (total_seconds / 60, total_seconds % 60);
@@ -100,16 +101,16 @@ impl Timeout {
     let (total_weeks, days) = (total_days / 7, total_days % 7);
     let weeks = total_weeks;
 
-    let subseconds = (self.0.subsec_nanos() as f64) * 10_f64.powi(-9);
-    let seconds_with_frac = seconds as f64 + subseconds;
+    let subseconds = f64::from(self.0.subsec_nanos()) * 10_f64.powi(-9);
+    let seconds_with_frac = f64::from(u32::try_from(seconds).unwrap_or(0)) + subseconds;
 
-    format!(
-      "P{}W{}DT{}H{}M{}S",
-      weeks, days, hours, minutes, seconds_with_frac
-    )
+    format!("P{weeks}W{days}DT{hours}H{minutes}M{seconds_with_frac}S")
   }
 
-  pub fn try_from_human_readable(string: &str) -> Result<Timeout, TimeoutParseError> {
+  /// # Errors
+  ///
+  /// Returns [`TimeoutParseError`] when `string` is not a valid free-form duration.
+  pub fn try_from_human_readable(string: &str) -> Result<Self, TimeoutParseError> {
     if !FREEFORM_TIMEOUT_REGEX.is_match(string) {
       return Err(TimeoutParseError());
     }
@@ -143,10 +144,13 @@ impl Timeout {
       }
     }
 
-    Ok(Timeout(result))
+    Ok(Self(result))
   }
 
-  pub fn try_from_iso8601(string: &str) -> Result<Timeout, TimeoutParseError> {
+  /// # Errors
+  ///
+  /// Returns [`TimeoutParseError`] when `string` is not a valid ISO 8601 duration.
+  pub fn try_from_iso8601(string: &str) -> Result<Self, TimeoutParseError> {
     let captures = ISO8601_TIMEOUT_REGEX
       .captures(string)
       .ok_or(TimeoutParseError())?;
@@ -183,7 +187,7 @@ impl Timeout {
       Duration::from_secs_f64(seconds)
     };
 
-    Ok(Timeout(result))
+    Ok(Self(result))
   }
 }
 
@@ -191,12 +195,12 @@ impl TryFrom<&str> for Timeout {
   type Error = TimeoutParseError;
 
   fn try_from(value: &str) -> Result<Self, Self::Error> {
-    Timeout::try_from_iso8601(value).or(Timeout::try_from_human_readable(value))
+    Self::try_from_iso8601(value).or_else(|_| Self::try_from_human_readable(value))
   }
 }
 
 impl std::fmt::Display for Timeout {
-  fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+  fn fmt(&self, formatter: &mut Formatter<'_>) -> std::fmt::Result {
     let total_seconds = self.0.as_secs();
     let (total_minutes, seconds) = (total_seconds / 60, total_seconds % 60);
     let (total_hours, minutes) = (total_minutes / 60, total_minutes % 60);
@@ -204,12 +208,13 @@ impl std::fmt::Display for Timeout {
     let (total_weeks, days) = (total_days / 7, total_days % 7);
     let weeks = total_weeks;
 
-    let millis = self.0.subsec_millis() as u64;
-    let micros =
-      (self.0.subsec_micros() - Duration::from_millis(millis as u64).subsec_micros()) as u64;
-    let nanos = (self.0.subsec_nanos()
-      - Duration::from_micros(micros as u64).subsec_nanos()
-      - Duration::from_millis(millis as u64).subsec_nanos()) as u64;
+    let millis = u64::from(self.0.subsec_millis());
+    let micros = u64::from(self.0.subsec_micros() - Duration::from_millis(millis).subsec_micros());
+    let nanos = u64::from(
+      self.0.subsec_nanos()
+        - Duration::from_micros(micros).subsec_nanos()
+        - Duration::from_millis(millis).subsec_nanos(),
+    );
 
     let mut parts = vec![];
     let mut push_part = |value: u64, name: &str| {
@@ -232,12 +237,12 @@ impl std::fmt::Display for Timeout {
     push_part(micros, "microsecond");
     push_part(nanos, "nanosecond");
 
-    f.write_str(&parts.join(" "))
+    formatter.write_str(&parts.join(" "))
   }
 }
 
-impl Into<String> for Timeout {
-  fn into(self) -> String {
-    self.to_iso8601()
+impl From<Timeout> for String {
+  fn from(val: Timeout) -> Self {
+    val.to_iso8601()
   }
 }

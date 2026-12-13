@@ -8,15 +8,16 @@ pub struct TarHandler {}
 impl NoConfig for TarHandler {}
 #[async_trait]
 impl ContentBasedHandler for TarHandler {
-  fn handles(&self, file_name: &str) -> CanHandle {
+  // Placeholder implementation for archive support: not implemented yet.
+  fn handles(&self, _file_name: &str) -> CanHandle {
     todo!()
   }
 
-  fn handles_content(&self, file_name: &str, content: &dyn Content) -> bool {
+  fn handles_content(&self, _file_name: &str, _content: &dyn Content) -> bool {
     todo!()
   }
 
-  async fn open(&self, path: &str, content: &dyn Content) -> Box<dyn Package> {
+  async fn open(&self, _path: &str, _content: &dyn Content) -> Box<dyn Package> {
     todo!()
   }
 }
