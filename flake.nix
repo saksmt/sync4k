@@ -25,46 +25,7 @@
           toolchainOverlay
         ];
         toolchainOverlay = final: prev: {
-          rustToolchain =
-            let
-              rust = prev.rust-bin;
-            in
-            if builtins.pathExists ./rust-toolchain.toml then
-              rust.fromRustupToolchainFile ./rust-toolchain.toml
-            else if builtins.pathExists ./rust-toolchain then
-              rust.fromRustupToolchainFile ./rust-toolchain
-            else
-              rust.selectLatestNightlyWith (
-                toolchain:
-                toolchain.default.override {
-                  extensions = [
-                    "rust-src"
-                    "rustfmt"
-                    "clippy"
-                  ];
-                  targets =
-                    let
-                      linux-only-arch = [ ];
-                      mac-only-arch = [ ];
-                      arch = [
-                        "x86_64"
-                        "aarch64"
-                      ];
-                      linux = [
-                        "unknown-linux-gnu"
-                        "unknown-linux-musl"
-                      ];
-                      mac = [ "apple-darwin" ];
-                      mk-triples =
-                        oses: arches: builtins.concatMap (os: builtins.map (arch: "${arch}-${os}") arches) oses;
-                      flatten = builtins.concatMap (it: it);
-                    in
-                    flatten [
-                      (mk-triples linux (arch ++ linux-only-arch))
-                      (mk-triples mac (arch ++ mac-only-arch))
-                    ];
-                }
-              );
+          rustToolchain = prev.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
         };
         pkgs = import nixpkgs { inherit system overlays; };
         buildDeps = with pkgs; [
@@ -72,10 +33,10 @@
           rust-analyzer
           cargo-machete
           cargo-shear
-          cargo-udeps
-          cargo-features-manager
           cargo-edit
           mold
+          nixfmt
+          rsync
         ];
         runtimeDeps = [ ];
 
@@ -84,6 +45,7 @@
           callPackage naersk {
             cargo = rustToolchain;
             rustc = rustToolchain;
+            clippy = rustToolchain;
           };
 
         shellHook = ''
@@ -153,9 +115,14 @@
         '';
       in
       {
-        defaultPackage = naersk'.buildPackage {
+        packages.default = naersk'.buildPackage {
           src = ./.;
           buildInputs = runtimeDeps;
+          # naersk's default two-phase build compiles a stubbed source tree
+          # (empty build.rs), which trips the workspace's
+          # unused_dependencies lint on the real build-dependencies. Build the
+          # real sources in a single step so the lints see actual code.
+          singleStep = true;
         };
         devShells = {
           default =
