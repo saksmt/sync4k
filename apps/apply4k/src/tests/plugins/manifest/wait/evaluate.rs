@@ -2,7 +2,6 @@ use crate::plugins::manifest::wait::model::{
   EvaluationResult, JsonPathCondition, PerResourceStatusCondition, PresenceCondition,
   StatusCondition, WaitConditionKind, WaitTarget,
 };
-use jsonpath_rust::JsonPath;
 use kube::api::{DynamicObject, GroupVersionKind};
 use serde_json::json;
 
@@ -175,14 +174,12 @@ fn evaluate_per_resource_status_condition_fails_without_mapping() {
 
 #[test]
 fn evaluate_json_path_succeeds_on_truthy_result() {
-  let path = JsonPath::try_from(".status.phase").unwrap();
   let target = WaitTarget::new(
     GroupVersionKind::gvk("", "v1", "Pod"),
     vec![],
-    vec![WaitConditionKind::JsonPath(JsonPathCondition {
-      expression: ".status.phase".to_string(),
-      path,
-    })],
+    vec![WaitConditionKind::JsonPath(
+      JsonPathCondition::try_new(".status.phase").expect("valid expression"),
+    )],
   );
   let obj = make_object(json!({ "phase": "Running" }));
 
@@ -191,14 +188,12 @@ fn evaluate_json_path_succeeds_on_truthy_result() {
 
 #[test]
 fn evaluate_json_path_fails_on_empty_result() {
-  let path = JsonPath::try_from(".status.missing").unwrap();
   let target = WaitTarget::new(
     GroupVersionKind::gvk("", "v1", "Pod"),
     vec![],
-    vec![WaitConditionKind::JsonPath(JsonPathCondition {
-      expression: ".status.missing".to_string(),
-      path,
-    })],
+    vec![WaitConditionKind::JsonPath(
+      JsonPathCondition::try_new(".status.missing").expect("valid expression"),
+    )],
   );
   let obj = make_object(json!({ "phase": "Running" }));
 
@@ -210,18 +205,74 @@ fn evaluate_json_path_fails_on_empty_result() {
 
 #[test]
 fn evaluate_json_path_fails_when_object_absent() {
-  let path = JsonPath::try_from(".status.phase").unwrap();
   let target = WaitTarget::new(
     GroupVersionKind::gvk("", "v1", "Pod"),
     vec![],
-    vec![WaitConditionKind::JsonPath(JsonPathCondition {
-      expression: ".status.phase".to_string(),
-      path,
-    })],
+    vec![WaitConditionKind::JsonPath(
+      JsonPathCondition::try_new(".status.phase").expect("valid expression"),
+    )],
   );
 
   assert!(matches!(
     target.evaluate(None),
     EvaluationResult::Failure { .. }
   ));
+}
+
+#[test]
+fn evaluate_json_path_leading_dot_matches_dollar_form() {
+  let gvk = GroupVersionKind::gvk("", "v1", "Pod");
+  let leading_dot = WaitTarget::new(
+    gvk.clone(),
+    vec![],
+    vec![WaitConditionKind::JsonPath(
+      JsonPathCondition::try_new(".status.phase").expect("valid expression"),
+    )],
+  );
+  let dollar_prefixed = WaitTarget::new(
+    gvk,
+    vec![],
+    vec![WaitConditionKind::JsonPath(
+      JsonPathCondition::try_new("$.status.phase").expect("valid expression"),
+    )],
+  );
+  let present = make_object(json!({ "phase": "Running" }));
+  let missing = make_object(json!({}));
+
+  assert_eq!(
+    leading_dot.evaluate(Some(&present)),
+    EvaluationResult::Success
+  );
+  assert_eq!(
+    dollar_prefixed.evaluate(Some(&present)),
+    EvaluationResult::Success
+  );
+  assert!(matches!(
+    leading_dot.evaluate(Some(&missing)),
+    EvaluationResult::Failure { .. }
+  ));
+  assert!(matches!(
+    dollar_prefixed.evaluate(Some(&missing)),
+    EvaluationResult::Failure { .. }
+  ));
+}
+
+#[test]
+fn try_new_rejects_empty_expression() {
+  assert!(JsonPathCondition::try_new("").is_err());
+  assert!(JsonPathCondition::try_new("   ").is_err());
+}
+
+#[test]
+fn try_new_trims_surrounding_whitespace() {
+  let target = WaitTarget::new(
+    GroupVersionKind::gvk("", "v1", "Pod"),
+    vec![],
+    vec![WaitConditionKind::JsonPath(
+      JsonPathCondition::try_new("  .status.phase  ").expect("trimmed expression"),
+    )],
+  );
+  let obj = make_object(json!({ "phase": "Running" }));
+
+  assert_eq!(target.evaluate(Some(&obj)), EvaluationResult::Success);
 }

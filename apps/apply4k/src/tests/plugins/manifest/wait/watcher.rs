@@ -4,7 +4,6 @@ use crate::plugins::manifest::wait::driver::{
 use crate::plugins::manifest::wait::model::{
   JsonPathCondition, PresenceCondition, StatusCondition, WaitConditionKind, WaitTarget,
 };
-use jsonpath_rust::JsonPath;
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::{LabelSelectorRequirement, ObjectMeta};
 use kube::api::{DynamicObject, GroupVersionKind};
 use std::collections::{BTreeMap, HashMap};
@@ -122,14 +121,12 @@ fn watcher_classification_full_object_for_status_condition() {
 
 #[test]
 fn watcher_classification_full_object_for_json_path() {
-  let path = JsonPath::try_from(".status.phase").unwrap();
   let target = WaitTarget::new(
     GroupVersionKind::gvk("", "v1", "Pod"),
     vec![],
-    vec![WaitConditionKind::JsonPath(JsonPathCondition {
-      expression: ".status.phase".to_string(),
-      path,
-    })],
+    vec![WaitConditionKind::JsonPath(
+      JsonPathCondition::try_new(".status.phase").expect("valid expression"),
+    )],
   );
 
   assert!(!target.is_metadata_only());

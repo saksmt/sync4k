@@ -1,5 +1,4 @@
 use crate::plugins::manifest::wait::crd;
-use jsonpath_rust::JsonPath;
 use kube::api::{DynamicObject, GroupVersionKind};
 use snafu::ResultExt;
 
@@ -65,14 +64,13 @@ impl TryFrom<&crd::WaitTarget> for WaitConditionKind {
         crd::ResourceState::Absent => PresenceCondition::Absent,
       }),
       crd::WaitTarget::StatusCondition(spec) => Self::StatusCondition(StatusCondition::from(spec)),
-      crd::WaitTarget::JsonPath(spec) => Self::JsonPath(JsonPathCondition {
-        expression: spec.expression.clone(),
-        path: JsonPath::try_from(spec.expression.as_str()).context(
+      crd::WaitTarget::JsonPath(spec) => {
+        Self::JsonPath(JsonPathCondition::try_new(&spec.expression).context(
           crate::plugins::manifest::wait::error::InvalidJsonPath {
             expression: spec.expression.clone(),
           },
-        )?,
-      }),
+        )?)
+      }
     })
   }
 }

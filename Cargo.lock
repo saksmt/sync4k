@@ -64,7 +64,7 @@ dependencies = [
  "futures",
  "http",
  "itertools",
- "jsonpath-rust",
+ "jsonpath-rust 1.0.13",
  "k8s-openapi",
  "kube",
  "optfield",
@@ -988,6 +988,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "jsonpath-rust"
+version = "1.0.13"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c83bc96c838e7a3de9dc89ea291363ac073371959637e3b2207556e9320547b8"
+dependencies = [
+ "pest",
+ "pest_derive",
+ "regex",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "jsonptr"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1043,7 +1056,7 @@ dependencies = [
  "hyper-rustls",
  "hyper-timeout",
  "hyper-util",
- "jsonpath-rust",
+ "jsonpath-rust 0.7.5",
  "k8s-openapi",
  "kube-core",
  "pem",

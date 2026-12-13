@@ -32,7 +32,7 @@ pub enum Error {
   FilteredReferencePath { path: String, backtrace: Backtrace },
   #[snafu(display("Failed to parse JSONPath expression {expression}: {source:?}"))]
   InvalidJsonPath {
-    source: jsonpath_rust::JsonPathParserError,
+    source: jsonpath_rust::parser::errors::JsonPathError,
     expression: String,
     backtrace: Backtrace,
   },
