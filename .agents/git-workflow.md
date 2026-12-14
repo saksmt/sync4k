@@ -42,7 +42,7 @@ Examples:
 feat(wait): add client-side wait CRD support
 fix(timeout): reject negative ISO8601 durations
 docs(agents): describe integration test harness
-chore(deps): bump kube to 2.0.1
+chore(deps): bump kube dependency
 ```
 
 Keep the first line under 72 characters. Add a body only when the change needs explanation that cannot be expressed in the summary.
