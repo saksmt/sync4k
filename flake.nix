@@ -216,5 +216,10 @@
             };
         };
       }
-    );
+    )
+    // {
+      overlays.default = final: prev: {
+        sync4k = self.packages.${final.system}.default;
+      };
+    };
 }
