@@ -1,6 +1,7 @@
 mod cli;
 mod crds;
 mod history;
+mod kube_config;
 mod package;
 mod package_path;
 mod plugins;
