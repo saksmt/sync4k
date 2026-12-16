@@ -1,6 +1,7 @@
 pub mod api_definitions;
 pub mod apply_context;
 pub mod cli;
+pub mod crds;
 pub mod history;
 pub mod k8s;
 pub mod k8s_parse;

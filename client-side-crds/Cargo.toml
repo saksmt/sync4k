@@ -14,7 +14,4 @@ workspace = true
 
 [build-dependencies]
 apply4k.path = "../apps/apply4k"
-kube.workspace = true
-k8s-openapi.workspace = true
-yaml_serde.workspace = true
 build-print = "1.0.1"

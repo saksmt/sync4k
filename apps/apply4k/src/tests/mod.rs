@@ -1,4 +1,5 @@
 mod cli;
+mod crds;
 mod history;
 mod package;
 mod package_path;
