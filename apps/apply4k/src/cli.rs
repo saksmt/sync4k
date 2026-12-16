@@ -1,5 +1,5 @@
-//! Command-line parsing for apply4k: the [`CliCommand`] ADT, domain
-//! validation, and the temporary single-path bridge used by the binary.
+//! Command-line parsing for apply4k: the [`CliCommand`] ADT and domain
+//! validation.
 
 mod text;
 
@@ -47,7 +47,7 @@ pub struct ApplyArgs {
 /// A readable command-line failure.
 #[derive(Debug, Error)]
 pub enum CliError {
-  /// A parser complaint (bpaf message) or a compatibility-bridge rejection.
+  /// A parser complaint carrying bpaf's monochrome message.
   #[error("{0}")]
   Arguments(String),
   /// No package path was given.
@@ -194,52 +194,4 @@ pub fn parse_parallelism(value: Option<&str>) -> usize {
 #[must_use]
 pub fn resolve_parallelism(cli: Option<usize>, env: Option<&str>) -> usize {
   cli.unwrap_or_else(|| parse_parallelism(env))
-}
-
-/// Temporary compatibility bridge for the current binary, which still applies
-/// exactly one package path and accepts none of the new options.
-///
-/// Returns `Ok(path)` only for the legacy shape: a single existing path with
-/// every new option unset. Multiple paths, any new option, and offline modes
-/// fail with a readable [`CliError::Arguments`] instead of being ignored.
-/// Delete this function once `main` consumes [`parse_cli`] directly.
-///
-/// # Errors
-///
-/// Propagates [`CliError::MissingPath`] and [`CliError::InvalidPath`] from
-/// [`parse_cli`], and returns [`CliError::Arguments`] when the invocation is
-/// not the legacy single-path shape.
-pub fn resolve_apply_path(args: &[String]) -> Result<PathBuf, CliError> {
-  match parse_cli(args)? {
-    CliCommand::Apply(apply) => {
-      let options = [
-        ("--parallelism", apply.parallelism.is_some()),
-        ("--config", apply.config.is_some()),
-        ("--kubeconfig", apply.kubeconfig.is_some()),
-        ("--kubecontext", apply.kubecontext.is_some()),
-      ];
-      let present: Vec<&str> = options
-        .into_iter()
-        .filter(|(_, set)| *set)
-        .map(|(option, _)| option)
-        .collect();
-      if !present.is_empty() {
-        return Err(CliError::Arguments(format!(
-          "unsupported option(s) for this build: {}; it applies a single package path only",
-          present.join(", ")
-        )));
-      }
-      match apply.paths.as_slice() {
-        [only] => Ok(only.clone()),
-        paths => Err(CliError::Arguments(format!(
-          "expected a single package path argument, got {}",
-          paths.len()
-        ))),
-      }
-    }
-    _ => Err(CliError::Arguments(
-      "this build applies a single package path only; run `apply4k --help` for the supported usage"
-        .to_string(),
-    )),
-  }
 }

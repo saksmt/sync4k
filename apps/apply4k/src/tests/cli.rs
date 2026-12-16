@@ -1,11 +1,11 @@
-//! Unit tests for the CLI parser grammar, precedence, validation order, error
-//! content, and the single-path compatibility bridge.
+//! Unit tests for the CLI parser grammar, precedence, validation order, and
+//! error content.
 
 mod text;
 
 use crate::cli::{
   ApplyArgs, CliCommand, CliError, DEFAULT_PARALLELISM, parse_cli, parse_parallelism,
-  resolve_apply_path, resolve_parallelism,
+  resolve_parallelism,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -509,68 +509,4 @@ fn error_display_shows_the_offending_value() {
       .to_string()
       .contains("--print-crd")
   );
-}
-
-#[test]
-fn bridge_accepts_the_legacy_single_path_invocation() {
-  let dir = tempdir().unwrap();
-  let file = manifest(&dir, "one.yaml");
-  let file_arg = file.display().to_string();
-  let dir_arg = dir.path().display().to_string();
-  assert_eq!(
-    resolve_apply_path(&argv(&[file_arg.as_str()])).unwrap(),
-    file
-  );
-  assert_eq!(
-    resolve_apply_path(&argv(&[dir_arg.as_str()])).unwrap(),
-    PathBuf::from(dir.path())
-  );
-}
-
-#[test]
-fn bridge_requires_exactly_one_path() {
-  assert!(matches!(
-    resolve_apply_path(&[]),
-    Err(CliError::MissingPath)
-  ));
-  assert!(matches!(
-    resolve_apply_path(&["apply4k".to_string()]),
-    Err(CliError::MissingPath)
-  ));
-  let dir = tempdir().unwrap();
-  let one = manifest(&dir, "one.yaml");
-  let two = manifest(&dir, "two.yaml");
-  let one_arg = one.display().to_string();
-  let two_arg = two.display().to_string();
-  let error = resolve_apply_path(&argv(&[one_arg.as_str(), two_arg.as_str()])).unwrap_err();
-  match error {
-    CliError::Arguments(message) => {
-      assert!(message.contains("single"), "{message}");
-      assert!(message.contains("path"), "{message}");
-    }
-    other => panic!("unexpected {other:?}"),
-  }
-}
-
-#[test]
-fn bridge_rejects_new_options_and_offline_modes() {
-  let dir = tempdir().unwrap();
-  let file = manifest(&dir, "one.yaml");
-  let file_arg = file.display().to_string();
-  for rest in [
-    &[file_arg.as_str(), "--parallelism", "2"][..],
-    &[file_arg.as_str(), "--config", "/tmp/c"][..],
-    &[file_arg.as_str(), "--kubeconfig", "/tmp/k"][..],
-    &[file_arg.as_str(), "--kubecontext", "ctx"][..],
-    &["--list-crds"][..],
-    &["--print-crd", "wait"][..],
-    &["--help"][..],
-    &["--version"][..],
-  ] {
-    let error = resolve_apply_path(&argv(rest)).unwrap_err();
-    match error {
-      CliError::Arguments(message) => assert!(!message.is_empty(), "{rest:?}"),
-      other => panic!("{rest:?}: unexpected {other:?}"),
-    }
-  }
 }
