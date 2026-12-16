@@ -86,3 +86,4 @@ crossbeam-skiplist = "0.1.3"
 backtrace = "0.3.76"
 jsonpath-rust = "1.0"
 snafu = { version = "0.9.0", features = ["backtraces-impl-backtrace-crate", "futures", "std", "alloc"] }
+bpaf = { version = "0.9", features = ["derive"] }
