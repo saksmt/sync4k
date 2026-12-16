@@ -98,12 +98,35 @@ pub fn load(dir: &Path) -> Result<PackageOptions, Error> {
     }
     Err(source) => return Err(Error::Read { path, source }),
   };
+  parse(&contents, &path)
+}
 
-  let conf: Apply4kConf = serde_json::from_str(&contents).map_err(|source| Error::Parse {
-    path: path.clone(),
+/// Loads the package config at the exact file `path` into [`PackageOptions`].
+///
+/// Unlike [`load`], there is no missing-file fallback: the file must exist
+/// and be readable, and its content must be a valid config. Every failure
+/// names `path` and the underlying cause.
+///
+/// # Errors
+///
+/// Returns [`Error::Read`] when `path` cannot be read (a missing file or a
+/// directory in its place), [`Error::Parse`] when its content is not valid
+/// JSON, and [`Error::InvalidRegex`] when a separator is not a valid regular
+/// expression.
+pub fn load_file(path: &Path) -> Result<PackageOptions, Error> {
+  let contents = std::fs::read_to_string(path).map_err(|source| Error::Read {
+    path: path.to_path_buf(),
     source,
   })?;
-  into_options(conf, &path)
+  parse(&contents, path)
+}
+
+fn parse(contents: &str, path: &Path) -> Result<PackageOptions, Error> {
+  let conf: Apply4kConf = serde_json::from_str(contents).map_err(|source| Error::Parse {
+    path: path.to_path_buf(),
+    source,
+  })?;
+  into_options(conf, path)
 }
 
 fn into_options(conf: Apply4kConf, path: &Path) -> Result<PackageOptions, Error> {

@@ -14,30 +14,53 @@ pub struct FSPackage {
   package_meta: PackageMeta,
 }
 impl FSPackage {
-  /// Builds a package from a user-supplied path. The path is resolved to an
-  /// absolute form first, so package roots and names always derive from a
-  /// real directory: bare relative files (`apply4k foo.yaml`) and dotted
-  /// segments (`./apply4k.conf`) can no longer produce empty or `.`
-  /// parents. A path that does not exist fails with the usual IO error
-  /// instead of being routed anywhere. A path pointing at an existing
-  /// package config file ([`PACKAGE_CONFIG_FILE`]) addresses the package
-  /// that contains it, so `apply4k ./apply4k.conf` applies the containing
-  /// directory.
+  /// Builds a package from a user-supplied path without an explicit config
+  /// override, so an in-tree [`PACKAGE_CONFIG_FILE`] still configures the
+  /// package when present. See [`FSPackage::from_with_options`] for how the
+  /// path is resolved and routed.
   ///
   /// # Errors
   ///
   /// Returns an IO error when `path` cannot be canonicalized, and
   /// [`Error::InvalidPackage`] when the path cannot be mapped to a package.
   pub fn from(path: PathBuf) -> Result<Box<dyn Package>, Error> {
+    Self::from_with_options(path, None)
+  }
+
+  /// Builds a package from a user-supplied path, optionally with explicit
+  /// [`meta::PackageOptions`] that replace the in-tree package config. The
+  /// path is resolved to an absolute form first, so package roots and names
+  /// always derive from a real directory: bare relative files
+  /// (`apply4k foo.yaml`) and dotted segments (`./apply4k.conf`) can no
+  /// longer produce empty or `.` parents. A path that does not exist fails
+  /// with the usual IO error instead of being routed anywhere. A path
+  /// pointing at an existing package config file ([`PACKAGE_CONFIG_FILE`])
+  /// addresses the package that contains it, so `apply4k ./apply4k.conf`
+  /// applies the containing directory.
+  ///
+  /// When `options` is [`Some`], the supplied options are used verbatim for
+  /// the top-level package and its in-tree [`PACKAGE_CONFIG_FILE`] is never
+  /// read; directories opened from it inherit the same options. When
+  /// [`None`], the in-tree config is loaded as [`FSPackage::from`] does,
+  /// falling back to default options with a warning on error.
+  ///
+  /// # Errors
+  ///
+  /// Returns an IO error when `path` cannot be canonicalized, and
+  /// [`Error::InvalidPackage`] when the path cannot be mapped to a package.
+  pub fn from_with_options(
+    path: PathBuf,
+    options: Option<meta::PackageOptions>,
+  ) -> Result<Box<dyn Package>, Error> {
     let path = std::fs::canonicalize(path)?;
     if path.is_dir() {
-      Ok(Box::new(Self::from_dir(&path)))
+      Ok(Box::new(Self::from_dir_with_options(&path, options)))
     } else if path.is_file() && path.file_name() == Some(std::ffi::OsStr::new(PACKAGE_CONFIG_FILE))
     {
       let dir = path.parent().ok_or(Error::InvalidPackage)?.to_path_buf();
-      Ok(Box::new(Self::from_dir(&dir)))
+      Ok(Box::new(Self::from_dir_with_options(&dir, options)))
     } else {
-      let pkg = SingleFilePackage::from_file(&path)?;
+      let pkg = SingleFilePackage::from_file_with_options(&path, options)?;
       Ok(Box::new(pkg))
     }
   }
@@ -47,8 +70,13 @@ impl FSPackage {
   /// Panics when `dir` has no file name or its file name is not valid UTF-8;
   /// user-supplied paths are normalized in [`FSPackage::from`] so package
   /// roots derived from them always have a name.
+  #[must_use]
   pub fn from_dir(dir: &Path) -> Self {
-    let options = match crate::package::config::load(dir) {
+    Self::from_dir_with_options(dir, None)
+  }
+
+  fn from_dir_with_options(dir: &Path, options: Option<meta::PackageOptions>) -> Self {
+    let options = options.unwrap_or_else(|| match crate::package::config::load(dir) {
       Ok(options) => options,
       Err(error) => {
         tracing::warn!(
@@ -57,7 +85,7 @@ impl FSPackage {
         );
         meta::PackageOptions::default()
       }
-    };
+    });
     Self {
       dir: dir.to_path_buf(),
       package_meta: PackageMeta {
@@ -132,19 +160,26 @@ impl Package for FSPackage {
 struct SingleFilePackage {
   parent: FSPackage,
   path: String,
+  options: meta::PackageOptions,
 }
 impl SingleFilePackage {
-  pub fn from_file(path: &Path) -> Result<Self, Error> {
-    let parent_pkg = path.parent().map(std::path::Path::to_path_buf);
-    let parent_pkg = parent_pkg.unwrap_or_else(|| PathBuf::from("/"));
-    let parent_pkg = FSPackage::from_dir(&parent_pkg);
+  pub fn from_file_with_options(
+    path: &Path,
+    options: Option<meta::PackageOptions>,
+  ) -> Result<Self, Error> {
+    let parent_dir = path.parent().map(std::path::Path::to_path_buf);
+    let parent_dir = parent_dir.unwrap_or_else(|| PathBuf::from("/"));
+    // An explicit override also replaces the parent directory's in-tree
+    // config, which is never read in that case.
+    let parent = FSPackage::from_dir_with_options(&parent_dir, options.clone());
     let path_name = path
       .file_name()
       .ok_or(Error::InvalidPackage)?
       .to_string_lossy();
     Ok(Self {
-      parent: parent_pkg,
+      parent,
       path: path_name.to_string(),
+      options: options.unwrap_or_default(),
     })
   }
 }
@@ -153,7 +188,7 @@ impl Package for SingleFilePackage {
   async fn package_meta(&self) -> PackageMeta {
     PackageMeta {
       name: self.path.clone(),
-      options: meta::PackageOptions::default(),
+      options: self.options.clone(),
     }
   }
 

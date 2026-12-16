@@ -130,3 +130,105 @@ fn test_load_read_failure_reports_file_and_cause() {
   assert_ne!(cause, "");
   assert!(message.contains(&cause));
 }
+
+const VALID_CONF: &str = r#"{
+        "parallelBy": { "separator": "-", "numeric": false },
+        "sort": {
+            "by": { "separator": "[0-9]+", "numeric": true },
+            "ascending": false,
+            "nullsFirst": false
+        },
+        "skipUnknownFiles": false,
+        "pluginConfig": { "hashing": { "algo": "xxh3" } }
+    }"#;
+
+#[test]
+fn test_load_file_valid_config_matches_load() {
+  let dir = tempdir().unwrap();
+  let path = dir.path().join("apply4k.conf");
+  std::fs::write(&path, VALID_CONF).unwrap();
+
+  // The explicit loader reads exactly the given path and yields the same
+  // options as the in-tree loader for the same content.
+  assert_eq!(
+    config::load_file(&path).unwrap(),
+    config::load(dir.path()).unwrap()
+  );
+}
+
+#[test]
+fn test_load_file_missing_path_reports_file_and_cause() {
+  let dir = tempdir().unwrap();
+  let path = dir.path().join("no-such-config.json");
+
+  let error = config::load_file(&path).unwrap_err();
+  assert!(matches!(error, Error::Read { .. }));
+
+  let message = error.to_string();
+  assert!(message.contains(path.to_str().unwrap()));
+  let cause = error.source().unwrap().to_string();
+  assert_ne!(cause, "");
+  assert!(message.contains(&cause));
+}
+
+#[test]
+fn test_load_file_directory_path_reports_file_and_cause() {
+  let dir = tempdir().unwrap();
+  let path = dir.path().join("some-dir");
+  std::fs::create_dir(&path).unwrap();
+
+  // A directory cannot be read as a config file.
+  let error = config::load_file(&path).unwrap_err();
+  assert!(matches!(error, Error::Read { .. }));
+
+  let message = error.to_string();
+  assert!(message.contains(path.to_str().unwrap()));
+  let cause = error.source().unwrap().to_string();
+  assert_ne!(cause, "");
+  assert!(message.contains(&cause));
+}
+
+#[test]
+fn test_load_file_malformed_json_reports_file_and_cause() {
+  let dir = tempdir().unwrap();
+  let path = dir.path().join("explicit-config.json");
+  std::fs::write(&path, "{ not json").unwrap();
+
+  let error = config::load_file(&path).unwrap_err();
+  assert!(matches!(error, Error::Parse { .. }));
+
+  let message = error.to_string();
+  assert!(message.contains(path.to_str().unwrap()));
+  let cause = error.source().unwrap().to_string();
+  assert_ne!(cause, "");
+  assert!(message.contains(&cause));
+}
+
+#[test]
+fn test_load_file_invalid_separator_regex_reports_field_and_cause() {
+  let dir = tempdir().unwrap();
+  let path = dir.path().join("explicit-config.json");
+
+  std::fs::write(&path, r#"{ "parallelBy": { "separator": "(" } }"#).unwrap();
+  let error = config::load_file(&path).unwrap_err();
+  match &error {
+    Error::InvalidRegex { field, .. } => assert_eq!(*field, "parallelBy.separator"),
+    other => panic!("expected InvalidRegex, got {other:?}"),
+  }
+  let message = error.to_string();
+  assert!(message.contains(path.to_str().unwrap()));
+  assert!(message.contains("parallelBy.separator"));
+  let cause = error.source().unwrap().to_string();
+  assert_ne!(cause, "");
+  assert!(message.contains(&cause));
+
+  std::fs::write(&path, r#"{ "sort": { "by": { "separator": "(" } } }"#).unwrap();
+  let error = config::load_file(&path).unwrap_err();
+  match &error {
+    Error::InvalidRegex { field, .. } => assert_eq!(*field, "sort.by.separator"),
+    other => panic!("expected InvalidRegex, got {other:?}"),
+  }
+  let message = error.to_string();
+  assert!(message.contains(path.to_str().unwrap()));
+  assert!(message.contains("sort.by.separator"));
+}
