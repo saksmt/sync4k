@@ -55,6 +55,8 @@ pub enum ParseErrorKind {
   SerdeJsonError(#[from] serde_json::Error),
   #[error("Unknown error")]
   UnknownError,
+  #[error("Malformed YAML document: {0}")]
+  MalformedDocument(String),
   #[error("Multiple errors: {0:?}")]
   MultiErrors(Vec<ParseError>),
 }
@@ -105,9 +107,7 @@ impl SupportedManifestFormat {
         DynamicObject::deserialize(&mut serde_json::Deserializer::from_slice(bytes))
           .map_err(|e| ParseErrorKind::from(e).into()),
       ],
-      Self::YAML => yaml_serde::Deserializer::from_slice(bytes)
-        .map(|t| DynamicObject::deserialize(t).map_err(|e| ParseErrorKind::from(e).into()))
-        .collect(),
+      Self::YAML => Self::parse_yaml_documents(bytes),
     };
 
     let (results, errors): (Vec<KubeObject>, Vec<ParseError>) = objects
@@ -119,6 +119,61 @@ impl SupportedManifestFormat {
       Ok(results)
     } else {
       Err(ParseError::from(ParseErrorKind::from(errors)).happened_in(source_name))
+    }
+  }
+
+  /// Deserializes every document of a YAML stream.
+  ///
+  /// Two defenses keep a scanner-level syntax error from iterating forever:
+  /// once a failure message repeats, the underlying stream is stuck yielding
+  /// the same failure for every further document, so iteration stops; and a
+  /// well-formed stream cannot yield more documents than the input has bytes,
+  /// which bounds memory even if the iterator misbehaves in some new way.
+  fn parse_yaml_documents(bytes: &[u8]) -> Vec<Result<DynamicObject, ParseError>> {
+    let mut objects: Vec<Result<DynamicObject, ParseError>> = Vec::new();
+    let mut last_failure: Option<String> = None;
+    for document in yaml_serde::Deserializer::from_slice(bytes) {
+      if objects.len() > bytes.len() {
+        break;
+      }
+      let (object, failure) = Self::deserialize_document(document);
+      let Some(message) = failure else {
+        // A successful document proves the stream is alive again, so only
+        // back-to-back identical failures count as a stuck stream.
+        last_failure = None;
+        objects.push(object);
+        continue;
+      };
+      if last_failure.as_deref() == Some(message.as_str()) {
+        break;
+      }
+      last_failure = Some(message);
+      objects.push(object);
+    }
+    objects
+  }
+
+  /// Deserializes one document, turning the panics that `yaml_serde` raises on
+  /// documents whose event list was truncated by a scanner failure into parse
+  /// errors. Returns the failure message alongside the result when the
+  /// document failed, so the caller can detect a stuck stream.
+  fn deserialize_document(
+    document: yaml_serde::Deserializer<'_>,
+  ) -> (Result<DynamicObject, ParseError>, Option<String>) {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+      DynamicObject::deserialize(document)
+    }));
+    match outcome {
+      Ok(Ok(object)) => (Ok(object), None),
+      Ok(Err(error)) => {
+        let message = error.to_string();
+        (Err(ParseErrorKind::from(error).into()), Some(message))
+      }
+      Err(panic) => {
+        let message = panic_message(panic.as_ref());
+        let error = ParseError::from(ParseErrorKind::MalformedDocument(message.clone()));
+        (Err(error), Some(message))
+      }
     }
   }
 
@@ -134,6 +189,18 @@ impl SupportedManifestFormat {
       source_document_name: String::from(source_name),
     })
   }
+}
+
+/// Extracts a human-readable message from a caught panic payload.
+fn panic_message(panic: &(dyn std::any::Any + Send)) -> String {
+  panic.downcast_ref::<&str>().map_or_else(
+    || {
+      panic
+        .downcast_ref::<String>()
+        .map_or_else(|| String::from("unknown panic"), String::clone)
+    },
+    |message| (*message).to_string(),
+  )
 }
 
 pub trait KubeObjectParser {
